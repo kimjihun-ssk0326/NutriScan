@@ -221,7 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
 # ===== NutriScan =====
 # AWS credentials (never commit)
 *accessKeys*.csv
@@ -248,3 +247,14 @@ ml/data/
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Local test files
+presign-result.json
+test-presign.json
+test-food.jpg
+test-food.png
+test-upload.py
+test-auth-api.py
+
+# Local infrastructure backup
+infra/template.backup.yaml

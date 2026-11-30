@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: NutriScan Serverless Backend
+
+Parameters:
+  UploadBucketName:
+    Type: String
+    Default: nutriscan-uploads-seoul-269ccea90d75
+
+Resources:
+  PresignFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: NutriScan-Presign
+      CodeUri: ../backend/presign/
+      Handler: handler.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 15
+      MemorySize: 128
+
+      Environment:
+        Variables:
+          UPLOAD_BUCKET: !Ref UploadBucketName
+
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
+
+Outputs:
+  PresignFunctionName:
+    Description: Presign Lambda function name
+    Value: !Ref PresignFunction
