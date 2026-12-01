@@ -1,4 +1,30 @@
 {
   "version": "v1",
-  "classes": []
+  "note": "index는 food_id 알파벳순. 학습 이미지 폴더명이 food_id이므로 torchvision ImageFolder가 매기는 순서와 같다. 클래스를 더하거나 빼면 version을 올리고 모델도 다시 학습한다. 영양정보는 foods-v1.json에서 food_id로 찾는다.",
+  "num_classes": 21,
+  "reject_food_id": "not_food",
+  "nutrition_file": "foods-v1.json",
+  "classes": [
+    {"index": 0, "food_id": "bibimbap", "name_ko": "비빔밥", "is_food": true},
+    {"index": 1, "food_id": "bulgogi", "name_ko": "소불고기", "is_food": true},
+    {"index": 2, "food_id": "doenjang_jjigae", "name_ko": "된장찌개", "is_food": true},
+    {"index": 3, "food_id": "gyeranmari", "name_ko": "달걀말이", "is_food": true},
+    {"index": 4, "food_id": "japchae", "name_ko": "잡채", "is_food": true},
+    {"index": 5, "food_id": "jeyuk_bokkeum", "name_ko": "제육볶음", "is_food": true},
+    {"index": 6, "food_id": "jjajangmyeon", "name_ko": "짜장면", "is_food": true},
+    {"index": 7, "food_id": "jjamppong", "name_ko": "짬뽕", "is_food": true},
+    {"index": 8, "food_id": "kimbap", "name_ko": "김밥", "is_food": true},
+    {"index": 9, "food_id": "kimchi_fried_rice", "name_ko": "김치볶음밥", "is_food": true},
+    {"index": 10, "food_id": "kimchi_jjigae", "name_ko": "김치찌개", "is_food": true},
+    {"index": 11, "food_id": "mandu", "name_ko": "고기만두", "is_food": true},
+    {"index": 12, "food_id": "miyeokguk", "name_ko": "미역국", "is_food": true},
+    {"index": 13, "food_id": "naengmyeon", "name_ko": "물냉면", "is_food": true},
+    {"index": 14, "food_id": "not_food", "name_ko": "음식 아님", "is_food": false},
+    {"index": 15, "food_id": "ramyeon", "name_ko": "라면", "is_food": true},
+    {"index": 16, "food_id": "samgyeopsal", "name_ko": "삼겹살구이", "is_food": true},
+    {"index": 17, "food_id": "samgyetang", "name_ko": "삼계탕", "is_food": true},
+    {"index": 18, "food_id": "sundae", "name_ko": "순대", "is_food": true},
+    {"index": 19, "food_id": "tteokbokki", "name_ko": "떡볶이", "is_food": true},
+    {"index": 20, "food_id": "yangnyeom_chicken", "name_ko": "양념치킨", "is_food": true}
+  ]
 }
