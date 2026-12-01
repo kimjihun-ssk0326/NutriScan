@@ -1,0 +1,35 @@
+file,coco_image_id,objects,reason
+coco_000000005600.jpg,5600,bowl;spoon,food_visible_unlabeled
+coco_000000028452.jpg,28452,bottle;refrigerator,food_visible_unlabeled
+coco_000000045728.jpg,45728,fork;knife,food_visible_unlabeled
+coco_000000136633.jpg,136633,bowl;person;umbrella,food_visible_unlabeled
+coco_000000138856.jpg,138856,bowl;oven,food_visible_unlabeled
+coco_000000151820.jpg,151820,bottle;chair;cup;dining table;handbag;person;spoon;wine glass,food_visible_unlabeled
+coco_000000166426.jpg,166426,bottle;chair;cup;dining table;fork;knife,food_visible_unlabeled
+coco_000000181796.jpg,181796,cup;dining table;fork;knife;spoon;wine glass,food_visible_unlabeled
+coco_000000210520.jpg,210520,bowl;cup;dining table;fork;knife;spoon;vase;wine glass,food_visible_unlabeled
+coco_000000214224.jpg,214224,book;bottle;cup,food_visible_unlabeled
+coco_000000236914.jpg,236914,bottle;chair;dining table;teddy bear,food_visible_unlabeled
+coco_000000237517.jpg,237517,bowl;chair;dining table;fork;knife;potted plant;spoon,food_visible_unlabeled
+coco_000000248314.jpg,248314,bottle;bowl;chair;keyboard;laptop;mouse;spoon,food_visible_unlabeled
+coco_000000275198.jpg,275198,bottle;bowl;chair;cup;dining table;fork;knife;person;spoon;umbrella,food_visible_unlabeled
+coco_000000284764.jpg,284764,bowl;cell phone;cup;dining table;knife;person;spoon,food_visible_unlabeled
+coco_000000301718.jpg,301718,bottle;bowl;cup;dining table;fork;knife;person,food_visible_unlabeled
+coco_000000331569.jpg,331569,cup,food_visible_unlabeled
+coco_000000345941.jpg,345941,person;spoon,food_visible_unlabeled
+coco_000000347335.jpg,347335,cup;dining table;fork;knife,food_visible_unlabeled
+coco_000000356347.jpg,356347,bowl;spoon,food_visible_unlabeled
+coco_000000356531.jpg,356531,bottle;cup;dining table;fork;knife;person,food_visible_unlabeled
+coco_000000375430.jpg,375430,bowl;chair;dining table,food_visible_unlabeled
+coco_000000398652.jpg,398652,dining table;potted plant,food_visible_unlabeled
+coco_000000405691.jpg,405691,bottle;bowl;dining table;fork;potted plant;spoon;vase;wine glass,food_visible_unlabeled
+coco_000000426253.jpg,426253,bottle;microwave,food_visible_unlabeled
+coco_000000450202.jpg,450202,dining table;fork;person;wine glass,food_visible_unlabeled
+coco_000000496571.jpg,496571,bowl;cell phone;cup;dining table;fork;knife;person;spoon,food_visible_unlabeled
+coco_000000512476.jpg,512476,bottle;bowl;couch;sink;spoon,food_visible_unlabeled
+coco_000000527750.jpg,527750,bottle;bowl;oven;person;refrigerator,food_visible_unlabeled
+coco_000000530061.jpg,530061,bowl;chair;couch;dining table;person;spoon,food_visible_unlabeled
+coco_000000533958.jpg,533958,fork,food_visible_unlabeled
+coco_000000559513.jpg,559513,bottle;dining table;fork;knife,food_visible_unlabeled
+coco_000000562843.jpg,562843,cell phone;cup;scissors,food_visible_unlabeled
+coco_000000578871.jpg,578871,bowl;chair;dining table;motorcycle;person;spoon,food_visible_unlabeled
