@@ -1,0 +1,246 @@
+{
+  "projectId": "9afec77e-3ad6-43a3-b512-80387bf78900",
+  "project": "NutriScan · 김지훈 클라우드·백엔드",
+  "subtitle": "API Gateway·Lambda · S3·DynamoDB · SageMaker 배포 · IAM·CloudWatch · 통합 시험·자원 정리",
+  "updated": "2026-11-23",
+  "phases": [
+    {
+      "title": "1. 연결 규격과 AWS 실행 가능성 확인",
+      "description": "1주차 초 · 김지훈 담당 범위와 AI 담당자에게 받을 자료를 정하고 배포 제약을 먼저 확인한다.",
+      "tasks": [
+        {
+          "id": "cloud-api-contract",
+          "text": "업로드·분석·기록 API 명세 확정하기",
+          "done": false,
+          "note": "Lambda 3개·API 4개 요청과 응답",
+          "details": "목적\n프론트엔드와 모델 담당자가 같은 규격으로 작업하게 한다.\n\n진행 순서\n1. docs/openapi.yaml에 POST /v1/uploads/presign, POST /v1/analyze, GET /v1/records, GET /v1/records/{request_id}를 정의한다.\n2. 정상·오류 응답과 request_id·food_id·confidence·model_version·latency_ms를 정한다.\n3. 이미지 형식·2 MiB 제한·페이지네이션·임계값 허용 정책을 팀과 합의한다.\n\n완료 기준\n유효한 JSON 예시와 필수 필드·HTTP 상태가 명시되고 팀원이 확인했다. 현재 경로의 구현 파일은 없으며 앞으로 만들 산출물이다."
+        },
+        {
+          "id": "cloud-identity-contract",
+          "text": "임시 사용자 식별과 소유권 검증 방식 정하기",
+          "done": false,
+          "note": "임의 user_id 헤더를 신뢰하지 않는 설계",
+          "details": "목적\n회원가입 없이도 다른 사용자의 사진과 기록에 접근하지 못하게 한다.\n\n진행 순서\n1. 서버가 검증할 수 있는 임시 토큰 발급·전달·만료 방식을 정한다.\n2. 사용자와 request_id 및 S3 키의 연결을 정의한다.\n3. 업로드와 조회에서 공통으로 사용할 검증 책임을 문서화한다.\n\n완료 기준\n토큰 누락·위조·만료 및 다른 사용자 request_id 처리 규칙이 있다. 단순히 클라이언트가 보내는 user_id나 input_s3_uri만으로 소유권을 인정하지 않는다."
+        },
+        {
+          "id": "cloud-aws-feasibility",
+          "text": "SageMaker 권한·할당량·비용 제약 확인하기",
+          "done": false,
+          "note": "1주차 초 확인·조건부 대체 경로",
+          "details": "목적\n최종 모델 완성 전에 A 경로의 배포 가능성을 판단한다.\n\n진행 순서\n1. 서울 리전에서 사용할 역할과 iam:PassRole 범위를 확인한다.\n2. 계획서 후보 인스턴스의 실제 가용성·할당량·요금을 확인한다.\n3. 제한이 있으면 오류와 화면·비용 근거를 남긴다.\n\n완료 기준\n실제 계정의 확인 결과와 증빙이 있다. 계획서의 가격·인스턴스 가정을 그대로 확정값으로 쓰지 않는다. A 경로가 막히면 교수 승인 후 Lambda 컨테이너, 이후 Bedrock 순서의 대체를 검토하며 승인 전 전환하지 않는다."
+        },
+        {
+          "id": "cloud-model-contract",
+          "text": "AI 담당자와 모델 전달·배포 규격 맞추기",
+          "done": false,
+          "note": "학습은 이서현·배포는 김지훈",
+          "details": "목적\n학습 결과를 재구현 없이 서비스에 연결할 수 있게 한다.\n\n진행 순서\n1. 모델 아티팩트 구조·SageMaker 진입점·의존성을 합의한다.\n2. food_id·비음식·낮은 신뢰도 결과와 model_version을 맞춘다.\n3. 샘플 이미지와 예상 출력 및 SHA-256 전달 항목을 정한다.\n\n완료 기준\n자료 수신 목록과 정상·거부 예시가 있고 모델 내부 추론과 Lambda의 HTTP 변환 책임이 구분되어 있다. 모델 학습·영양정보 원본 작성은 이서현 담당이다."
+        }
+      ]
+    },
+    {
+      "title": "2. 인프라와 데이터 저장소 구성",
+      "description": "1주차 · SAM으로 재현 가능한 기본 자원을 만들고 역할별 권한과 저장 규칙을 적용한다.",
+      "tasks": [
+        {
+          "id": "cloud-sam-foundation",
+          "text": "SAM 기본 구성과 Lambda 배포 틀 만들기",
+          "done": false,
+          "note": "infra/template.yaml·실행 환경",
+          "details": "목적\n수동 콘솔 설정에 의존하지 않고 같은 환경을 다시 배포한다.\n\n진행 순서\n1. 기존 backend/presign, analyze, records 경로를 진입점으로 사용한다.\n2. infra/template.yaml에 API Gateway HTTP API와 Lambda 3개를 정의한다.\n3. 공통 코드 패키징·환경변수·의존성·배포 설정 예시를 정리한다.\n\n완료 기준\nSAM 구성 검증과 기본 배포에 성공하고 .env.example 및 실행 절차가 있다. 동일 응답·식별·로그 처리를 Lambda마다 복제하지 않는다."
+        },
+        {
+          "id": "cloud-s3-policy",
+          "text": "업로드·모델용 S3 접근과 보관 정책 설정하기",
+          "done": false,
+          "note": "비공개·uploads/ 7일·models/ 분리",
+          "details": "목적\n사용자 이미지와 모델을 용도에 맞게 저장한다.\n\n진행 순서\n1. 버킷의 퍼블릭 액세스를 차단하고 uploads/와 models/를 구분한다.\n2. 웹의 직접 업로드에 필요한 제한된 CORS를 설정한다.\n3. uploads/에만 7일 수명 주기를 적용하고 EXIF 처리 위치를 정한다.\n\n완료 기준\n공개 읽기가 차단되고 허용 origin의 업로드가 가능하다. 모델이 업로드 이미지 삭제 정책으로 지워지지 않으며 EXIF 제거 여부와 미적용 한계를 기록했다."
+        },
+        {
+          "id": "cloud-dynamodb-schema",
+          "text": "FoodNutrition·AnalysisHistory 키와 조회 구조 만들기",
+          "done": false,
+          "note": "사용자별 기록·중복 요청 처리 지원",
+          "details": "목적\n영양정보 조회와 본인 기록 조회가 안정적으로 동작할 저장 규칙을 정한다.\n\n진행 순서\n1. food_id 기반 영양정보 키를 정의한다.\n2. 사용자·request_id·시각 기준 기록 키와 필요 인덱스를 설계한다.\n3. 업로드 승인과 소유권 연결·처리 상태·조건부 쓰기 규칙을 정한다.\n\n완료 기준\n두 테이블이 생성되고 항목 예시와 목록·상세 조회 패턴이 문서화되어 있다. 전체 스캔이나 클라이언트 주장만으로 사용자별 기록을 구분하지 않는다."
+        },
+        {
+          "id": "cloud-iam-roles",
+          "text": "Lambda·SageMaker 역할별 최소 권한 적용하기",
+          "done": false,
+          "note": "Action·Resource·호출 정책 분리",
+          "details": "목적\n서명 발급·분석·조회가 필요한 자원에만 접근하게 한다.\n\n진행 순서\n1. Presign은 업로드 서명과 소유권 연결에 필요한 권한으로 제한한다.\n2. Analyze는 해당 S3·Endpoint·두 테이블의 필요한 동작으로 제한한다.\n3. Records 읽기·SageMaker 모델 읽기·로그와 API 호출 정책을 역할별로 구분한다.\n\n완료 기준\n실제 역할별 Action·Resource 표와 정책 증빙이 있다. 소유권 저장 위치 등 최종 데이터 흐름에 필요한 권한도 반영하고 불필요한 광범위 권한을 제거했다."
+        }
+      ]
+    },
+    {
+      "title": "3. 업로드 서명과 입력 검증 구현",
+      "description": "1~2주차 · 사진을 S3에 직접 올리는 흐름과 사용자·요청 연결을 구현한다.",
+      "tasks": [
+        {
+          "id": "cloud-presign-handler",
+          "text": "5분 유효 업로드 서명 API 구현하기",
+          "done": false,
+          "note": "backend/presign·서버 발급 request_id",
+          "details": "목적\n클라이언트가 임의 S3 경로를 선택하지 못하게 한다.\n\n진행 순서\n1. 사용자 토큰과 요청 필드를 검증한다.\n2. 서버에서 request_id와 사용자별 uploads/ 키를 만든다.\n3. 합의한 서명 방식으로 5분 유효 업로드 정보를 반환한다.\n\n완료 기준\nPOST /v1/uploads/presign 실제 응답으로 지정 경로에 업로드할 수 있고 임의 버킷·키 지정과 잘못된 사용자 요청을 거부한다."
+        },
+        {
+          "id": "cloud-upload-limits",
+          "text": "파일 형식·2 MiB 제한을 서버에서 강제하기",
+          "done": false,
+          "note": "브라우저 검사와 별도로 검증",
+          "details": "목적\n클라이언트 검사를 우회한 파일도 분석에 들어가지 않게 한다.\n\n진행 순서\n1. JPG/JPEG와 크기 조건을 서명 정책에 가능한 범위로 반영한다.\n2. Analyze 전 실제 객체 크기·이미지 디코딩·내용을 검사한다.\n3. 확장자와 Content-Type만 바꾼 위장 파일을 시험한다.\n\n완료 기준\n정상 JPEG·빈 파일·초과 크기·PNG 위장·손상 파일 입력 결과가 남아 있다. 사용하는 서명 방식의 크기 강제 한계를 문서화하고 사후 검증으로 보완했다."
+        },
+        {
+          "id": "cloud-upload-ownership",
+          "text": "request_id와 업로드 객체 소유권 연결하기",
+          "done": false,
+          "note": "교차 사용자·임의 URI·재사용 차단",
+          "details": "목적\n다른 사람의 업로드나 외부 객체를 분석할 수 없게 한다.\n\n진행 순서\n1. 승인한 request_id·사용자·S3 키의 연결을 서버가 검증 가능하게 저장한다.\n2. Analyze에서 서버 기준 키를 사용한다.\n3. 없는 요청·다른 사용자·만료된 승인·재처리 요청을 구분한다.\n\n완료 기준\n다른 사용자의 request_id나 input_s3_uri를 넣어도 읽기·추론·저장이 발생하지 않는 것을 확인했다. request_id 추측 난이도만을 권한 검증으로 사용하지 않는다."
+        },
+        {
+          "id": "cloud-upload-integration",
+          "text": "브라우저→S3 업로드 연결 시험하기",
+          "done": false,
+          "note": "프론트 공동 작업 중 업로드 API 책임",
+          "details": "목적\n실제 모바일 웹에서 서명과 업로드가 이어지는지 확인한다.\n\n진행 순서\n1. 프론트 담당자에게 서명 요청과 업로드 예시를 전달한다.\n2. 실제 허용 origin에서 업로드하고 S3 키·크기를 확인한다.\n3. 만료 서명·비허용 origin·네트워크 실패를 시험한다.\n\n완료 기준\n브라우저의 정상 업로드와 실패 결과가 남아 있다. UI 전체 제작은 별도 공동 업무로 두고 여기서는 API·CORS·S3 연결을 확인한다."
+        }
+      ]
+    },
+    {
+      "title": "4. 모델과 영양정보 배포",
+      "description": "1~2주차 · 임시 모델로 배포 가능성을 먼저 증명하고 최종 모델·영양정보를 연결한다.",
+      "tasks": [
+        {
+          "id": "cloud-endpoint-smoke",
+          "text": "임시 모델로 Endpoint 생성·호출 확인하기",
+          "done": false,
+          "note": "1주차 실행 가능성 검증",
+          "details": "목적\n최종 학습을 기다리다가 배포 권한 문제를 늦게 발견하지 않게 한다.\n\n진행 순서\n1. 제한된 임시 모델로 S3 모델 업로드와 SageMaker 구성을 시험한다.\n2. Endpoint 상태와 실제 invoke 결과를 확인한다.\n3. 시험 후 불필요한 Endpoint를 정리한다.\n\n완료 기준\nInService·실제 호출·정리 증빙이 있다. 임시 모델 결과를 최종 AI 품질로 보고하지 않으며 실패 시 권한·할당량·환경 원인을 남긴다."
+        },
+        {
+          "id": "cloud-nutrition-import",
+          "text": "검증된 foods-v1.json을 FoodNutrition에 적재하기",
+          "done": false,
+          "note": "데이터 작성은 이서현·적재는 김지훈",
+          "details": "목적\nAI 담당자가 확정한 영양정보를 서비스 조회에 사용한다.\n\n진행 순서\n1. 전달된 data/foods-v1.json과 클래스 매핑·버전을 확인한다.\n2. infra/scripts/에 필수 필드·수치·중복을 검사하는 적재 절차를 만든다.\n3. food_id 기반으로 적재하고 원본과 읽기 결과를 대조한다.\n\n완료 기준\n지원 음식 전체가 조회되고 제공량·kcal·영양소가 원본과 일치한다. 재실행 정책과 데이터 버전이 명시되어 있으며 원본 영양 수치를 임의로 변경하지 않는다."
+        },
+        {
+          "id": "cloud-final-endpoint",
+          "text": "최종 모델을 SageMaker에 배포하기",
+          "done": false,
+          "note": "아티팩트 해시·Model·EndpointConfig 추적",
+          "details": "목적\n평가한 모델과 서비스 모델이 동일하도록 한다.\n\n진행 순서\n1. 이서현이 전달한 모델 해시·의존성·입출력을 확인한다.\n2. S3 models/와 SageMaker Model·EndpointConfig·Endpoint를 연결한다.\n3. 생성·상태 확인·교체 명령을 기록한다.\n\n완료 기준\n최종 모델의 InService와 실제 정상·거부 응답이 있고 model_version·SHA-256·리소스 이름이 대응한다. 배포 실패와 콜드 호출을 성공 결과와 구분한다."
+        },
+        {
+          "id": "cloud-model-parity",
+          "text": "로컬·Endpoint 예측과 모델 버전 대조하기",
+          "done": false,
+          "note": "AI 담당자와 공동 확인",
+          "details": "목적\n서빙 환경의 전처리·클래스 순서 오류를 찾는다.\n\n진행 순서\n1. 같은 이미지로 로컬과 실제 Endpoint를 호출한다.\n2. food_id·confidence·거부 결과·버전을 대조한다.\n3. 차이 발생 시 아티팩트·라이브러리·전처리를 확인한다.\n\n완료 기준\n입력·출력·허용 오차·시간이 있는 비교 결과가 남아 있다. 백엔드 쪽 호출·배포 증빙을 담당하고 학습 성능 재평가는 AI 담당자와 구분한다."
+        }
+      ]
+    },
+    {
+      "title": "5. 분석 API와 기록 저장 구현",
+      "description": "2주차 · 업로드 검증부터 추론·영양정보 조회·저장까지 Analyze 흐름을 연결한다.",
+      "tasks": [
+        {
+          "id": "cloud-analyze-flow",
+          "text": "Analyze Lambda에 검증·추론·영양정보 조회 연결하기",
+          "done": false,
+          "note": "backend/analyze·invoke_endpoint",
+          "details": "목적\n검증된 사진만 추론하고 기준 제공량 영양정보를 반환한다.\n\n진행 순서\n1. 사용자·request_id·서버 기준 S3 객체를 검증한다.\n2. Endpoint를 호출하고 응답 필드와 버전을 검증한다.\n3. food_id로 FoodNutrition을 읽고 결과를 구성한다.\n\n완료 기준\n실제 업로드 이미지가 분류 결과·영양정보와 연결된다. 영양정보 누락·잘못된 모델 응답을 정상 성공으로 처리하지 않고 사진에서 섭취량을 직접 계산하지 않는다."
+        },
+        {
+          "id": "cloud-analyze-errors",
+          "text": "400·422·502·504 오류 응답 통일하기",
+          "done": false,
+          "note": "INVALID_FILE·LOW_CONFIDENCE·NOT_FOOD 등",
+          "details": "목적\n실패 원인을 화면과 로그에서 구분한다.\n\n진행 순서\n1. 공통 오류 형식과 한국어 메시지를 적용한다.\n2. 비음식·낮은 신뢰도는 422, Endpoint 실패는 502, 처리 시간 초과는 504로 연결한다.\n3. 입력·권한·리소스·저장 실패의 별도 상태와 error_type도 명세한다.\n\n완료 기준\n오류별 실제 또는 통제된 실패 시험에서 request_id·error.type·message·latency_ms가 일치한다. 실제 AWS 실패와 mock 주입 결과를 구분하며 권한 실패를 파일 오류로 숨기지 않는다."
+        },
+        {
+          "id": "cloud-history-consistency",
+          "text": "분석 성공 기록과 중복 요청 처리 구현하기",
+          "done": false,
+          "note": "공통 기록 접근·조건부 쓰기",
+          "details": "목적\n실패한 분석을 성공 기록으로 남기거나 중복 요청으로 기록이 늘어나는 것을 막는다.\n\n진행 순서\n1. AnalysisHistory 저장을 공통 기록 접근 코드에 모은다.\n2. 사용자·request_id 기준 상태와 조건부 쓰기로 동시 요청을 처리한다.\n3. 저장 실패·재시도·이미 완료된 요청의 응답 정책을 적용한다.\n\n완료 기준\n같은 요청의 동시·반복 호출에서 성공 기록이 중복되지 않고 저장 실패를 성공으로 응답하지 않는다. 추론 재시도 정책과 기록의 일관성 범위가 명시되어 있다."
+        },
+        {
+          "id": "cloud-analysis-logging",
+          "text": "request_id 기반 구조화 로그와 지연 측정 넣기",
+          "done": false,
+          "note": "timestamp·status·model_version·error_type",
+          "details": "목적\n실제 분석 경로에서 지연과 실패 원인을 추적한다.\n\n진행 순서\n1. 공통 로그 형식에 timestamp, request_id, status, model_version, error_type, latency_ms를 넣는다.\n2. 객체 확인·Endpoint 호출·DB 작업·전체 처리시간을 구분한다.\n3. 원본 이미지·토큰·개인 식별정보가 로그에 남지 않는지 확인한다.\n\n완료 기준\nCloudWatch에서 한 요청의 성공·거부·실패를 추적하고 지연 구간을 구분할 수 있다. 민감정보가 원문으로 기록되지 않는다."
+        }
+      ]
+    },
+    {
+      "title": "6. 기록 조회와 웹 API 연결",
+      "description": "2~3주차 · 본인 기록만 조회하고 실제 화면에서 분석과 저장 결과를 확인한다.",
+      "tasks": [
+        {
+          "id": "cloud-record-list",
+          "text": "본인 분석 기록 목록 API 구현하기",
+          "done": false,
+          "note": "GET /v1/records·페이지네이션",
+          "details": "목적\n저장한 결과를 사용자별로 다시 조회한다.\n\n진행 순서\n1. 공통 사용자 검증과 기록 접근 코드를 재사용한다.\n2. 최신순 조회·조회 수 제한·다음 페이지 토큰을 구현한다.\n3. 빈 목록과 잘못된 페이지 토큰을 처리한다.\n\n완료 기준\n본인 기록만 중복·누락 없이 페이지 조회되고 다른 사용자 키를 넣어도 접근할 수 없다. 목록 조회가 불필요한 전체 테이블 스캔에 의존하지 않는다."
+        },
+        {
+          "id": "cloud-record-detail",
+          "text": "본인 분석 기록 상세 API 구현하기",
+          "done": false,
+          "note": "GET /v1/records/{request_id}",
+          "details": "목적\n저장 시점의 분석 결과를 정확하게 다시 표시한다.\n\n진행 순서\n1. 사용자와 request_id를 검증한다.\n2. 저장된 모델 버전·분석 시각·기준 제공량·영양정보를 반환한다.\n3. 없는 기록과 다른 사용자 기록의 정보 노출을 막는다.\n\n완료 기준\n정상 상세 조회와 권한·없는 기록 실패를 확인했다. 기준 영양정보가 바뀌더라도 기존 기록을 어떻게 유지하는지 저장 정책이 명시되어 있다."
+        },
+        {
+          "id": "cloud-web-api-handoff",
+          "text": "웹의 업로드·분석·기록 호출 연결 지원하기",
+          "done": false,
+          "note": "공동 프론트 작업의 백엔드 연동 담당",
+          "details": "목적\n실제 모바일 웹이 배포 API를 사용하도록 한다.\n\n진행 순서\n1. API 주소·토큰 전달·CORS·정상 및 오류 예시를 제공한다.\n2. 실제 화면에서 업로드→분석→기록 목록·상세를 확인한다.\n3. 거부·시간 초과·네트워크 실패가 화면에 맞게 전달되는지 확인한다.\n\n완료 기준\n실제 웹과 API의 요청·응답 증빙이 있다. HTML 전체 제작·디자인은 이 진행표의 단독 담당 업무로 포함하지 않는다."
+        },
+        {
+          "id": "cloud-e2e-tests",
+          "text": "정상·오류·교차 사용자 통합 시험 수행하기",
+          "done": false,
+          "note": "mock·로컬·실제 AWS 결과 구분",
+          "details": "목적\n개별 함수 성공과 실제 전체 서비스 성공을 구분한다.\n\n진행 순서\n1. 정상 JPEG와 비음식·저신뢰도·초과 크기·손상 파일을 시험한다.\n2. 임의 S3 URI·교차 사용자 조회·중복 요청·Endpoint 오류·시간 초과를 시험한다.\n3. 응답·지연·S3·DynamoDB 상태·로그를 요청별로 대조한다.\n\n완료 기준\n입력·예상값·실제값·시간·실패와 재시도·상태 확인이 있는 보고서가 있다. 실제 연동이 안 된 항목은 미검증으로 남기고 통제된 오류 주입 여부를 표시한다."
+        }
+      ]
+    },
+    {
+      "title": "7. 운영 증빙·문서·자원 정리",
+      "description": "3주차 · 클라우드 운영 결과와 재현 방법을 정리하고 실제 자원 삭제까지 확인한다.",
+      "tasks": [
+        {
+          "id": "cloud-monitoring-budget",
+          "text": "CloudWatch 지표·로그 보존·예산 알림 확인하기",
+          "done": false,
+          "note": "성공·오류 건수·latency·비용",
+          "details": "목적\n서비스의 상태와 비용을 증빙할 운영 수단을 마련한다.\n\n진행 순서\n1. 성공·거부·오류 건수와 latency를 확인할 지표 또는 조회를 정한다.\n2. 로그 보존 기간과 API 요청 빈도 제한을 설정한다.\n3. 계획서의 예산 알림을 적용하고 실제 Billing·운영 시간을 기록한다.\n\n완료 기준\n실제 로그·지표 조회·설정 화면과 비용 확인 시점이 있다. 최신 요금 근거와 실제 청구를 구분하며 Billing 반영 지연을 무과금 증거로 사용하지 않는다."
+        },
+        {
+          "id": "cloud-deployment-docs",
+          "text": "설치·환경변수·배포·호출 문서 작성하기",
+          "done": false,
+          "note": "README·API 명세·재현 명령",
+          "details": "목적\n다른 사람이 코드를 받아 실행과 배포를 재현할 수 있게 한다.\n\n진행 순서\n1. 의존성 설치·환경변수·SAM 배포·영양정보 적재·Endpoint 배포 순서를 적는다.\n2. 실제 동작한 정상·오류 API 호출 예시를 정리한다.\n3. 최소 권한표와 버전·리소스 대응표를 연결한다.\n\n완료 기준\ndocs/와 README의 경로·명령·JSON이 실제 구성과 일치하고 비밀키가 없다. 로컬 시험·mock·AWS 실제 배포의 실행 조건과 한계가 구분되어 있다."
+        },
+        {
+          "id": "cloud-cloud-demo",
+          "text": "클라우드 파트 발표와 실행 증빙 준비하기",
+          "done": false,
+          "note": "API·S3·DynamoDB·Endpoint·운영 화면",
+          "details": "목적\n본인 기여와 전체 실행 경로를 발표에서 설명한다.\n\n진행 순서\n1. 정상 분석·기록 조회·대표 오류의 실행 화면을 모은다.\n2. 권한·Endpoint 상태·CloudWatch·비용 증빙을 정리한다.\n3. 공동 시연 영상과 개인 회고에 본인 작업·문제 해결·한계를 반영한다.\n\n완료 기준\n발표 자료와 백업 시연 영상에 사용할 실제 증빙이 있고 본인 역할을 설명할 수 있다. 최종 제출 목록과 개인 회고 조건은 실제 수행안내서와 대조한다."
+        },
+        {
+          "id": "cloud-resource-cleanup",
+          "text": "Endpoint와 프로젝트 자원 삭제·잔존 확인하기",
+          "done": false,
+          "note": "실제 삭제 실행과 증빙은 시연 후",
+          "details": "목적\n사용하지 않는 자원이 계속 비용을 발생시키지 않게 한다.\n\n진행 순서\n1. 시연·증빙 확보 후 Endpoint→EndpointConfig→Model 삭제 절차를 실행한다.\n2. 종료 시 SAM 관리 자원과 S3·DynamoDB·로그 등 잔존 자원을 소유 범위별로 정리한다.\n3. 승인된 대체 경로를 사용했다면 ECR 등 추가 자원도 확인한다.\n\n완료 기준\n삭제 명령 작성만으로 완료하지 않고 실제 삭제·잔존 자원 확인·증빙을 남겼다. 팀의 다른 자원을 삭제하지 않으며 필요한 제출 자료와 모델 보관본을 먼저 확보한다."
+        }
+      ]
+    }
+  ]
+}
