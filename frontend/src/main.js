@@ -1,0 +1,434 @@
+import { login, logout, getUser, getIdToken } from './auth.js'
+import './style.css'
+
+// AWS API Gateway 주소
+const API_URL =
+  'https://k1tarcry5a.execute-api.ap-northeast-2.amazonaws.com'
+
+// ================================
+// 1. NutriScan 화면 구성
+// ================================
+
+document.querySelector('#app').innerHTML = `
+  <div class="app">
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">✳</span>
+        <span>NutriScan</span>
+      </div>
+      <button class="login-btn" id="loginBtn">로그인</button>
+    </header>
+
+    <main class="main">
+      <div class="badge">AI FOOD ANALYSIS</div>
+
+      <h1>
+        사진 한 장으로<br>
+        <span>음식 영양정보 확인</span>
+      </h1>
+
+      <p class="subtitle">
+        음식 사진을 업로드하면 AI가 음식 종류를 분석하고<br>
+        칼로리와 영양성분을 알려드립니다.
+      </p>
+
+      <section class="upload-card">
+        <div class="upload-area" id="uploadArea">
+          <div class="upload-icon">📷</div>
+          <h2>음식 사진을 올려주세요</h2>
+          <p>JPG, PNG · 최대 2MB</p>
+
+          <input
+            type="file"
+            id="imageInput"
+            accept="image/jpeg,image/png"
+            hidden
+          >
+
+          <button class="select-btn" id="selectBtn">
+            사진 선택하기
+          </button>
+        </div>
+
+        <div class="preview-area" id="previewArea" hidden>
+          <img id="previewImage" alt="음식 사진 미리보기">
+
+          <button class="change-btn" id="changeBtn">
+            다른 사진 선택
+          </button>
+        </div>
+
+        <button class="analyze-btn" id="analyzeBtn" disabled>
+          사진 업로드하기
+        </button>
+
+        <p class="status" id="statusText" role="status"></p>
+      </section>
+
+      <section class="features">
+        <div class="feature">
+          <span>📸</span>
+          <h3>간편한 사진 업로드</h3>
+          <p>음식 사진 한 장으로 시작</p>
+        </div>
+
+        <div class="feature">
+          <span>🤖</span>
+          <h3>AI 음식 인식</h3>
+          <p>MobileNetV3 기반 분석</p>
+        </div>
+
+        <div class="feature">
+          <span>🥗</span>
+          <h3>영양정보 제공</h3>
+          <p>칼로리와 주요 영양성분 확인</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      © 2026 NutriScan · AI Food Nutrition Analysis
+    </footer>
+  </div>
+`
+
+// ================================
+// 2. HTML 요소 가져오기
+// ================================
+
+const imageInput = document.querySelector('#imageInput')
+const selectBtn = document.querySelector('#selectBtn')
+const changeBtn = document.querySelector('#changeBtn')
+const analyzeBtn = document.querySelector('#analyzeBtn')
+
+const previewArea = document.querySelector('#previewArea')
+const uploadArea = document.querySelector('#uploadArea')
+const previewImage = document.querySelector('#previewImage')
+const statusText = document.querySelector('#statusText')
+
+const loginBtn = document.querySelector('#loginBtn')
+
+let selectedFile = null
+let previewUrl = null
+let isUploading = false
+
+// ================================
+// 3. 이미지 선택 및 미리보기
+// ================================
+
+selectBtn.addEventListener('click', () => {
+  imageInput.click()
+})
+
+changeBtn.addEventListener('click', () => {
+  if (!isUploading) {
+    imageInput.click()
+  }
+})
+
+imageInput.addEventListener('change', () => {
+  if (isUploading) return
+
+  const file = imageInput.files[0]
+
+  if (!file) return
+
+  // 이전 이미지 상태 초기화
+  selectedFile = null
+  analyzeBtn.disabled = true
+
+  if (!['image/jpeg', 'image/png'].includes(file.type)) {
+    statusText.textContent =
+      '❌ JPG 또는 PNG 파일만 선택할 수 있습니다.'
+    imageInput.value = ''
+    return
+  }
+
+  if (file.size === 0 || file.size > 2 * 1024 * 1024) {
+    statusText.textContent =
+      '❌ 파일 크기는 0바이트 초과, 2MB 이하여야 합니다.'
+    imageInput.value = ''
+    return
+  }
+
+  // 이전 미리보기 URL 해제
+  if (previewUrl) {
+    URL.revokeObjectURL(previewUrl)
+  }
+
+  selectedFile = file
+  previewUrl = URL.createObjectURL(file)
+
+  previewImage.src = previewUrl
+
+  uploadArea.hidden = true
+  previewArea.hidden = false
+
+  analyzeBtn.disabled = false
+
+  statusText.textContent = '사진이 선택되었습니다.'
+
+  // 같은 파일을 다시 선택할 수 있도록 초기화
+  imageInput.value = ''
+})
+
+// ================================
+// 4. AWS S3 이미지 업로드
+// ================================
+
+analyzeBtn.addEventListener('click', async () => {
+  if (!selectedFile || isUploading) return
+
+  isUploading = true
+  analyzeBtn.disabled = true
+  changeBtn.disabled = true
+
+  statusText.textContent = '업로드 준비 중...'
+
+  try {
+    // ① Cognito JWT 가져오기
+    const token = await getIdToken()
+
+    if (!token) {
+      statusText.textContent =
+        '❌ 먼저 로그인해 주세요.'
+      return
+    }
+
+    // ② API Gateway에 Presigned POST 요청
+    statusText.textContent =
+      'AWS에서 이미지 업로드 주소를 발급받는 중...'
+
+    const presignResponse = await fetch(
+      `${API_URL}/uploads/presign`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          content_type: selectedFile.type
+        })
+      }
+    )
+
+    if (!presignResponse.ok) {
+      throw new Error(
+        `업로드 URL 발급 실패 (HTTP ${presignResponse.status})`
+      )
+    }
+
+    const presign = await presignResponse.json()
+
+    if (
+      !presign.upload_url ||
+      !presign.fields ||
+      !presign.s3_key
+    ) {
+      throw new Error('잘못된 업로드 URL 응답입니다.')
+    }
+
+    // ③ S3 Presigned POST 구성
+    const formData = new FormData()
+
+    Object.entries(presign.fields).forEach(([key, value]) => {
+      formData.append(key, value)
+    })
+
+    // 파일은 반드시 마지막에 추가
+    formData.append('file', selectedFile)
+
+    // ④ AWS S3에 직접 업로드
+    statusText.textContent =
+      'AWS S3에 음식 사진을 업로드하는 중...'
+
+    const uploadResponse = await fetch(
+      presign.upload_url,
+      {
+        method: 'POST',
+        body: formData
+      }
+    )
+
+    if (!uploadResponse.ok) {
+      throw new Error(
+        `S3 업로드 실패 (HTTP ${uploadResponse.status})`
+      )
+    }
+
+    // ⑤ 업로드 성공
+    statusText.textContent =
+      '✅ 음식 사진이 AWS S3에 정상적으로 저장되었습니다!'
+
+    console.log('S3 upload successful')
+
+    // AI 분석 기능은 추후 연결
+    // POST /analyze
+    // Body: { s3_key: presign.s3_key }
+
+  } catch (error) {
+    console.error('Upload failed:', error.message)
+
+    statusText.textContent =
+      `❌ 업로드 실패: ${error.message}`
+
+  } finally {
+    isUploading = false
+    analyzeBtn.disabled = !selectedFile
+    changeBtn.disabled = false
+  }
+})
+
+// ================================
+// 5. Cognito 로그인 모달 생성
+// ================================
+
+const loginModal = document.createElement('div')
+
+loginModal.className = 'login-modal'
+loginModal.hidden = true
+
+loginModal.innerHTML = `
+  <div class="login-box">
+    <button class="close-login" id="closeLogin">✕</button>
+
+    <h2>NutriScan 로그인</h2>
+    <p>계정에 로그인하고 음식 분석을 시작하세요.</p>
+
+    <form id="loginForm">
+      <input
+        type="email"
+        id="loginEmail"
+        placeholder="이메일 주소"
+        autocomplete="username"
+        required
+      >
+
+      <input
+        type="password"
+        id="loginPassword"
+        placeholder="비밀번호"
+        autocomplete="current-password"
+        required
+      >
+
+      <button type="submit" id="loginSubmit">
+        로그인
+      </button>
+    </form>
+
+    <p id="loginMessage"></p>
+  </div>
+`
+
+document.body.appendChild(loginModal)
+
+const loginForm = document.querySelector('#loginForm')
+const loginMessage = document.querySelector('#loginMessage')
+const loginSubmit = document.querySelector('#loginSubmit')
+
+const loginEmail = document.querySelector('#loginEmail')
+const loginPassword = document.querySelector('#loginPassword')
+
+// ================================
+// 6. 로그인 모달 열기 / 로그아웃
+// ================================
+
+loginBtn.addEventListener('click', async () => {
+  try {
+    const user = await getUser()
+
+    if (user) {
+      await logout()
+
+      loginBtn.textContent = '로그인'
+      loginPassword.value = ''
+
+      statusText.textContent = '로그아웃되었습니다.'
+      return
+    }
+
+    loginMessage.textContent = ''
+    loginModal.hidden = false
+
+  } catch (error) {
+    console.error('Auth error:', error.name)
+
+    statusText.textContent =
+      '인증 처리 중 문제가 발생했습니다.'
+  }
+})
+
+// 로그인 창 닫기
+document.querySelector('#closeLogin').addEventListener('click', () => {
+  loginModal.hidden = true
+  loginPassword.value = ''
+})
+
+// 배경 클릭 시 닫기
+loginModal.addEventListener('click', (event) => {
+  if (event.target === loginModal) {
+    loginModal.hidden = true
+    loginPassword.value = ''
+  }
+})
+
+// ================================
+// 7. 실제 Cognito 로그인
+// ================================
+
+loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+
+  const email = loginEmail.value.trim()
+  const password = loginPassword.value
+
+  loginMessage.textContent = '로그인 중...'
+  loginSubmit.disabled = true
+
+  try {
+    const result = await login(email, password)
+
+    if (!result.isSignedIn) {
+      loginMessage.textContent =
+        `추가 인증이 필요합니다: ${
+          result.nextStep?.signInStep ?? '확인 필요'
+        }`
+      return
+    }
+
+    loginBtn.textContent = '로그아웃'
+
+    statusText.textContent =
+      '✅ NutriScan에 로그인했습니다.'
+
+    loginPassword.value = ''
+    loginModal.hidden = true
+
+  } catch (error) {
+    console.error('Cognito login failed:', error.name)
+
+    loginMessage.textContent =
+      '로그인에 실패했습니다. 이메일과 비밀번호를 확인해 주세요.'
+
+  } finally {
+    loginSubmit.disabled = false
+  }
+})
+
+// ================================
+// 8. 새로고침 시 로그인 상태 복원
+// ================================
+
+async function initializeAuth() {
+  const user = await getUser()
+
+  if (user) {
+    loginBtn.textContent = '로그아웃'
+  } else {
+    loginBtn.textContent = '로그인'
+  }
+}
+
+initializeAuth()

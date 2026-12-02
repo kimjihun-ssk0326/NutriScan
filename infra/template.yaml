@@ -8,6 +8,33 @@ Parameters:
     Default: nutriscan-uploads-seoul-269ccea90d75
 
 Resources:
+
+  NutriScanHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+          - http://localhost:3000
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+        AllowMethods:
+          - POST
+          - OPTIONS
+        MaxAge: 300
+
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_vStEF0NtL
+              audience:
+                - 617v87mkqneelr9hs34d8oht7e
+
   PresignFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -32,7 +59,20 @@ Resources:
                 - s3:PutObject
               Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
 
+      Events:
+        PresignApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NutriScanHttpApi
+            Path: /uploads/presign
+            Method: POST
+            PayloadFormatVersion: '2.0'
+
 Outputs:
   PresignFunctionName:
     Description: Presign Lambda function name
     Value: !Ref PresignFunction
+
+  ApiUrl:
+    Description: NutriScan HTTP API URL
+    Value: !Sub 'https://${NutriScanHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'

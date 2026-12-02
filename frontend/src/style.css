@@ -1,0 +1,302 @@
+:root {
+  font-family: 'Segoe UI', 'Malgun Gothic', sans-serif;
+  color: #172b22;
+  background: #f7faf8;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.header {
+  height: 80px;
+  max-width: 1200px;
+  margin: auto;
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 24px;
+  font-weight: 800;
+  color: #198754;
+}
+
+.logo-icon {
+  font-size: 32px;
+}
+
+.login-btn {
+  background: white;
+  border: 1px solid #dce7df;
+  border-radius: 12px;
+  padding: 11px 22px;
+}
+
+.main {
+  max-width: 1100px;
+  margin: 55px auto;
+  padding: 0 24px;
+  text-align: center;
+}
+
+.badge {
+  display: inline-block;
+  padding: 9px 18px;
+  background: #e6f5ec;
+  border-radius: 30px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #16834b;
+  letter-spacing: 2px;
+}
+
+h1 {
+  margin: 25px 0 15px;
+  font-size: clamp(32px, 5vw, 52px);
+  line-height: 1.35;
+}
+
+h1 span {
+  color: #18a363;
+}
+
+.subtitle {
+  color: #718077;
+  line-height: 1.9;
+  margin-bottom: 40px;
+}
+
+.upload-card {
+  max-width: 680px;
+  margin: auto;
+  padding: 30px;
+  background: white;
+  border: 1px solid #e3eee6;
+  border-radius: 24px;
+  box-shadow: 0 15px 45px rgba(29, 90, 55, 0.07);
+}
+
+.upload-area {
+  padding: 45px 20px;
+  border: 2px dashed #a8d6b9;
+  border-radius: 18px;
+  background: #f8fcf9;
+}
+
+.upload-icon {
+  font-size: 48px;
+}
+
+.upload-area h2 {
+  font-size: 21px;
+}
+
+.upload-area p {
+  color: #88948c;
+}
+
+.select-btn,
+.analyze-btn {
+  background: #18a363;
+  color: white;
+  border: 0;
+  border-radius: 12px;
+  padding: 14px 28px;
+  font-weight: 700;
+}
+
+.select-btn {
+  margin-top: 14px;
+}
+
+.preview-area img {
+  display: block;
+  max-width: 100%;
+  max-height: 330px;
+  object-fit: contain;
+  margin: auto;
+  border-radius: 14px;
+}
+
+.change-btn {
+  display: block;
+  margin: 18px auto;
+  background: transparent;
+  border: 0;
+  color: #16834b;
+}
+
+.analyze-btn {
+  width: 100%;
+  margin-top: 22px;
+  padding: 17px;
+  font-size: 16px;
+}
+
+.status {
+  color: #16834b;
+  font-size: 14px;
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  margin-top: 65px;
+}
+
+.feature {
+  background: white;
+  border: 1px solid #e5eee8;
+  border-radius: 18px;
+  padding: 28px 14px;
+}
+
+.feature span {
+  font-size: 32px;
+}
+
+.feature h3 {
+  font-size: 16px;
+}
+
+.feature p {
+  color: #839087;
+  font-size: 13px;
+}
+
+.footer {
+  margin: 70px 0 25px;
+  color: #9aa69d;
+  text-align: center;
+  font-size: 12px;
+}
+
+@media (max-width: 650px) {
+  .header {
+    height: 68px;
+    padding: 0 18px;
+  }
+
+  .main {
+    margin-top: 35px;
+  }
+
+  .upload-card {
+    padding: 16px;
+  }
+
+  .upload-area {
+    padding: 35px 12px;
+  }
+
+  .features {
+    grid-template-columns: 1fr;
+    margin-top: 35px;
+  }
+
+  .subtitle br {
+    display: none;
+  }
+}
+/* Cognito 로그인 모달 */
+
+.login-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 35, 25, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 1000;
+}
+
+.login-box {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  padding: 40px 30px;
+  background: white;
+  border-radius: 24px;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
+}
+
+.login-box h2 {
+  color: #172b22;
+  margin-bottom: 10px;
+}
+
+.login-box p {
+  color: #718077;
+  font-size: 14px;
+}
+
+.login-box form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 28px;
+}
+
+.login-box input {
+  width: 100%;
+  padding: 15px;
+  border: 1px solid #dce7df;
+  border-radius: 12px;
+  font-size: 15px;
+  outline: none;
+}
+
+.login-box input:focus {
+  border-color: #18a363;
+}
+
+.login-box form button {
+  padding: 15px;
+  background: #18a363;
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.close-login {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  background: transparent;
+  border: none;
+  font-size: 20px;
+}
+
+#loginMessage {
+  margin-top: 16px;
+  color: #16834b;
+}
