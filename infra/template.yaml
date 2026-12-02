@@ -13,6 +13,7 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: '$default'
+
       CorsConfiguration:
         AllowOrigins:
           - http://localhost:5173
@@ -68,10 +69,59 @@ Resources:
             Method: POST
             PayloadFormatVersion: '2.0'
 
+  AnalyzeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: NutriScan-Analyze
+      CodeUri: ../backend/analyze/
+      Handler: handler.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 15
+      MemorySize: 256
+
+      Environment:
+        Variables:
+          UPLOAD_BUCKET: !Ref UploadBucketName
+
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadUploadedImages
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
+
+            - Sid: CheckUploadedImageExistence
+              Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}'
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - 'uploads/*'
+
+      Events:
+        AnalyzeApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NutriScanHttpApi
+            Path: /analyze
+            Method: POST
+            PayloadFormatVersion: '2.0'
+
 Outputs:
+
   PresignFunctionName:
     Description: Presign Lambda function name
     Value: !Ref PresignFunction
+
+  AnalyzeFunctionName:
+    Description: Analyze Lambda function name
+    Value: !Ref AnalyzeFunction
 
   ApiUrl:
     Description: NutriScan HTTP API URL

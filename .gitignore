@@ -258,3 +258,9 @@ test-auth-api.py
 
 # Local infrastructure backup
 infra/template.backup.yaml
+
+# Local Analyze API tests
+test-analyze.py
+test-food-fixed.png
+infra/template.before-analyze.yaml
+infra/template.before-analyze.yml
