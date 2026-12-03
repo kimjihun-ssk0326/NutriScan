@@ -1,11 +1,32 @@
 import json
 import os
 import uuid
+import logging
+from decimal import Decimal, InvalidOperation
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, BotoCoreError
+from nutrition import get_food_nutrition
+
+# =========================================================
+# NutriScan Analyze Lambda
+#
+# 1. Cognito JWT 사용자 확인
+# 2. S3 이미지 경로 검증
+# 3. S3 이미지 읽기
+# 4. 이미지 크기 / 형식 검증
+# 5. SageMaker Endpoint 호출
+# 6. AI 결과 검증
+# 7. AI 결과를 HTTP 응답으로 변환
+#
+# SageMaker Endpoint 미설정 시 기존 이미지 검증 기능 유지
+# =========================================================
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
 
 s3 = boto3.client("s3")
+sagemaker = boto3.client("sagemaker-runtime")
 
 MAX_SIZE = 2 * 1024 * 1024
 
@@ -14,6 +35,15 @@ ALLOWED_TYPES = {
     "image/png",
 }
 
+EXPECTED_CLASSES_VERSION = "v1"
+
+# AI 검증 전까지 사용하는 임시 threshold
+DEFAULT_THRESHOLD = Decimal("0.60")
+
+
+# =========================================================
+# 공통 응답
+# =========================================================
 
 def response(status, body):
     return {
@@ -21,15 +51,285 @@ def response(status, body):
         "headers": {
             "Content-Type": "application/json"
         },
-        "body": json.dumps(body, ensure_ascii=False)
+        "body": json.dumps(
+            body,
+            ensure_ascii=False
+        )
     }
 
+
+def error_response(status, error_type, message):
+    return response(status, {
+        "error": {
+            "type": error_type,
+            "message": message
+        }
+    })
+
+
+# =========================================================
+# Threshold 검증
+# =========================================================
+
+def get_threshold():
+
+    raw = os.environ.get(
+        "MODEL_THRESHOLD",
+        str(DEFAULT_THRESHOLD)
+    )
+
+    try:
+        threshold = Decimal(raw)
+    except (InvalidOperation, TypeError):
+        raise ValueError("Invalid MODEL_THRESHOLD")
+
+    if not threshold.is_finite():
+        raise ValueError("Invalid MODEL_THRESHOLD")
+
+    if not Decimal("0.30") <= threshold <= Decimal("0.95"):
+        raise ValueError("MODEL_THRESHOLD out of range")
+
+    if threshold.as_tuple().exponent < -2:
+        raise ValueError("MODEL_THRESHOLD precision exceeded")
+
+    return threshold
+
+
+# =========================================================
+# SageMaker 결과 검증
+# =========================================================
+
+def validate_model_result(data):
+
+    if not isinstance(data, dict):
+        return False
+
+    required = [
+        "status",
+        "food_id",
+        "confidence",
+        "reject_reason",
+        "top_k",
+        "threshold",
+        "model_version",
+        "classes_version",
+        "inference_ms"
+    ]
+
+    if any(key not in data for key in required):
+        return False
+
+    if data["classes_version"] != EXPECTED_CLASSES_VERSION:
+        return False
+
+    if data["status"] not in ("accepted", "rejected"):
+        return False
+
+    if not isinstance(data["model_version"], str):
+        return False
+
+    if not data["model_version"]:
+        return False
+
+    if isinstance(data["confidence"], bool):
+        return False
+
+    if not isinstance(data["confidence"], (int, float)):
+        return False
+
+    if not 0 <= data["confidence"] <= 1:
+        return False
+
+    if not isinstance(data["top_k"], list):
+        return False
+
+    if len(data["top_k"]) != 3:
+        return False
+
+    for item in data["top_k"]:
+
+        if not isinstance(item, dict):
+            return False
+
+        if not isinstance(item.get("food_id"), str):
+            return False
+
+        confidence = item.get("confidence")
+
+        if isinstance(confidence, bool):
+            return False
+
+        if not isinstance(confidence, (int, float)):
+            return False
+
+        if not 0 <= confidence <= 1:
+            return False
+
+    if isinstance(data["threshold"], bool):
+        return False
+
+    if not isinstance(data["threshold"], (int, float)):
+        return False
+
+    if not 0.30 <= data["threshold"] <= 0.95:
+        return False
+
+    inference_ms = data["inference_ms"]
+
+    if isinstance(inference_ms, bool):
+        return False
+
+    if not isinstance(inference_ms, (int, float)):
+        return False
+
+    if inference_ms < 0:
+        return False
+
+    if data["status"] == "accepted":
+
+        if not isinstance(data["food_id"], str):
+            return False
+
+        if not data["food_id"]:
+            return False
+
+        if data["food_id"] == "not_food":
+            return False
+
+        if data["reject_reason"] is not None:
+            return False
+
+        if data["top_k"][0]["food_id"] != data["food_id"]:
+            return False
+
+    else:
+
+        if data["food_id"] is not None:
+            return False
+
+        if data["reject_reason"] not in (
+            "not_food",
+            "low_confidence"
+        ):
+            return False
+
+    return True
+
+
+# =========================================================
+# SageMaker 호출
+# =========================================================
+
+def invoke_model(image_bytes, content_type, endpoint_name):
+
+    threshold = get_threshold()
+
+    try:
+        result = sagemaker.invoke_endpoint(
+            EndpointName=endpoint_name,
+            ContentType=content_type,
+            Accept="application/json",
+            CustomAttributes=f"threshold={threshold:.2f}",
+            Body=image_bytes
+        )
+
+        raw_body = result["Body"].read()
+
+        model_result = json.loads(
+            raw_body.decode("utf-8")
+        )
+
+        if not validate_model_result(model_result):
+            return error_response(
+                502,
+                "MODEL_ERROR",
+                "AI 모델 응답 형식이 올바르지 않습니다."
+            )
+
+        if abs(
+            model_result["threshold"] - float(threshold)
+        ) > 0.0001:
+            return error_response(
+                502,
+                "MODEL_ERROR",
+                "AI 모델의 임계값이 일치하지 않습니다."
+            )
+
+        return model_result
+
+    except sagemaker.exceptions.ModelError as error:
+
+        original_status = error.response.get(
+            "OriginalStatusCode",
+            500
+        )
+
+        if original_status in (400, 415):
+            return error_response(
+                400,
+                "INVALID_FILE",
+                "AI가 이미지를 처리할 수 없습니다."
+            )
+
+        logger.exception("SageMaker model error")
+
+        return error_response(
+            502,
+            "MODEL_ERROR",
+            "AI 모델 처리 중 오류가 발생했습니다."
+        )
+
+    except (
+        sagemaker.exceptions.ModelNotReadyException,
+        sagemaker.exceptions.ServiceUnavailable
+    ):
+        logger.exception("SageMaker unavailable")
+
+        return error_response(
+            503,
+            "MODEL_UNAVAILABLE",
+            "AI 모델을 사용할 수 없습니다."
+        )
+
+    except (
+        ClientError,
+        BotoCoreError
+    ):
+        logger.exception("SageMaker request failed")
+
+        return error_response(
+            502,
+            "MODEL_ERROR",
+            "AI 모델 연결 중 오류가 발생했습니다."
+        )
+
+    except (
+        ValueError,
+        UnicodeDecodeError,
+        KeyError,
+        TypeError
+    ):
+        logger.exception("Invalid model response")
+
+        return error_response(
+            502,
+            "MODEL_ERROR",
+            "AI 모델 응답을 확인할 수 없습니다."
+        )
+
+
+# =========================================================
+# Lambda Handler
+# =========================================================
 
 def lambda_handler(event, context):
 
     request_id = str(uuid.uuid4())
 
+    # -----------------------------------------------------
     # 1. Cognito 인증 사용자 확인
+    # -----------------------------------------------------
+
     claims = (
         event.get("requestContext", {})
         .get("authorizer", {})
@@ -40,137 +340,278 @@ def lambda_handler(event, context):
     user_id = claims.get("sub")
 
     if not user_id:
-        return response(401, {
-            "error": {
-                "type": "UNAUTHORIZED",
-                "message": "로그인이 필요합니다."
-            }
-        })
+        return error_response(
+            401,
+            "UNAUTHORIZED",
+            "로그인이 필요합니다."
+        )
 
+    # -----------------------------------------------------
     # 2. 요청 데이터 확인
+    # -----------------------------------------------------
+
     try:
-        body = json.loads(event.get("body") or "{}")
+        body = json.loads(
+            event.get("body") or "{}"
+        )
+
     except (ValueError, TypeError):
-        return response(400, {
-            "error": {
-                "type": "INVALID_REQUEST",
-                "message": "잘못된 요청입니다."
-            }
-        })
+        return error_response(
+            400,
+            "INVALID_REQUEST",
+            "잘못된 JSON 요청입니다."
+        )
 
     if not isinstance(body, dict):
-        return response(400, {
-            "error": {
-                "type": "INVALID_REQUEST",
-                "message": "요청 형식이 올바르지 않습니다."
-            }
-        })
+        return error_response(
+            400,
+            "INVALID_REQUEST",
+            "요청 형식이 올바르지 않습니다."
+        )
 
     s3_key = body.get("s3_key")
 
     if not isinstance(s3_key, str) or not s3_key:
-        return response(400, {
-            "error": {
-                "type": "INVALID_REQUEST",
-                "message": "이미지 경로가 필요합니다."
-            }
-        })
+        return error_response(
+            400,
+            "INVALID_REQUEST",
+            "이미지 경로가 필요합니다."
+        )
 
-    # 3. 사용자별 이미지 접근 제한
+    # -----------------------------------------------------
+    # 3. 사용자별 S3 접근 제한
+    # -----------------------------------------------------
+
     expected_prefix = f"uploads/{user_id}/"
 
     if not s3_key.startswith(expected_prefix):
-        return response(403, {
-            "error": {
-                "type": "FORBIDDEN",
-                "message": "해당 이미지에 접근할 권한이 없습니다."
-            }
-        })
+        return error_response(
+            403,
+            "FORBIDDEN",
+            "해당 이미지에 접근할 권한이 없습니다."
+        )
 
-    # 4. S3 버킷 확인
+    # -----------------------------------------------------
+    # 4. S3 버킷 설정
+    # -----------------------------------------------------
+
     bucket = os.environ.get("UPLOAD_BUCKET")
 
     if not bucket:
-        return response(500, {
-            "error": {
-                "type": "CONFIG_ERROR",
-                "message": "서버 설정 오류가 발생했습니다."
-            }
-        })
+        return error_response(
+            500,
+            "CONFIG_ERROR",
+            "S3 버킷이 설정되지 않았습니다."
+        )
 
+    # -----------------------------------------------------
     # 5. S3 이미지 읽기
+    # -----------------------------------------------------
+
     try:
+
         obj = s3.get_object(
             Bucket=bucket,
             Key=s3_key
         )
 
-        image_bytes = obj["Body"].read(MAX_SIZE + 1)
-        content_type = obj.get("ContentType", "")
+        image_bytes = obj["Body"].read(
+            MAX_SIZE + 1
+        )
+
+        content_type = obj.get(
+            "ContentType",
+            ""
+        )
 
     except ClientError as error:
+
         error_code = error.response.get(
             "Error", {}
         ).get("Code", "")
 
-        if error_code in ("NoSuchKey", "404"):
-            return response(404, {
-                "error": {
-                    "type": "IMAGE_NOT_FOUND",
-                    "message": "이미지를 찾을 수 없습니다."
-                }
-            })
+        if error_code in (
+            "NoSuchKey",
+            "404",
+            "NotFound"
+        ):
+            return error_response(
+                404,
+                "IMAGE_NOT_FOUND",
+                "이미지를 찾을 수 없습니다."
+            )
 
-        return response(502, {
-            "error": {
-                "type": "STORAGE_ERROR",
-                "message": "이미지를 읽는 중 오류가 발생했습니다."
-            }
-        })
+        logger.exception("S3 read failed")
 
+        return error_response(
+            502,
+            "STORAGE_ERROR",
+            "이미지를 읽는 중 오류가 발생했습니다."
+        )
+
+    # -----------------------------------------------------
     # 6. 이미지 크기 검증
+    # -----------------------------------------------------
+
     if not image_bytes or len(image_bytes) > MAX_SIZE:
-        return response(400, {
-            "error": {
-                "type": "INVALID_FILE",
-                "message": "이미지 크기가 올바르지 않습니다."
-            }
-        })
+        return error_response(
+            400,
+            "INVALID_FILE",
+            "이미지 크기가 올바르지 않습니다."
+        )
 
-    # 7. 이미지 형식 검증
+    # -----------------------------------------------------
+    # 7. Content-Type 검증
+    # -----------------------------------------------------
+
     if content_type not in ALLOWED_TYPES:
-        return response(400, {
-            "error": {
-                "type": "INVALID_FILE",
-                "message": "JPEG 또는 PNG 이미지만 지원합니다."
-            }
-        })
+        return error_response(
+            400,
+            "INVALID_FILE",
+            "JPEG 또는 PNG 이미지만 지원합니다."
+        )
 
-    # 8. 이미지 기본 헤더 검사
+    # -----------------------------------------------------
+    # 8. 실제 파일 헤더 검증
+    # -----------------------------------------------------
+
     is_jpeg = (
         content_type == "image/jpeg"
-        and image_bytes.startswith(b"\xff\xd8\xff")
+        and image_bytes.startswith(
+            b"\xff\xd8\xff"
+        )
     )
 
     is_png = (
         content_type == "image/png"
-        and image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        and image_bytes.startswith(
+            b"\x89PNG\r\n\x1a\n"
+        )
     )
 
     if not (is_jpeg or is_png):
-        return response(400, {
-            "error": {
-                "type": "INVALID_FILE",
-                "message": "이미지 파일 형식이 올바르지 않습니다."
-            }
+        return error_response(
+            400,
+            "INVALID_FILE",
+            "이미지 파일 형식이 올바르지 않습니다."
+        )
+
+    # -----------------------------------------------------
+    # 9. SageMaker Endpoint 확인
+    # -----------------------------------------------------
+
+    endpoint_name = os.environ.get(
+        "SAGEMAKER_ENDPOINT_NAME",
+        ""
+    ).strip()
+
+    # Endpoint가 준비되지 않은 경우
+    # 기존 이미지 검증 기능 유지
+
+    if not endpoint_name:
+
+        return response(200, {
+            "status": "image_validated",
+            "request_id": request_id,
+            "s3_key": s3_key,
+            "content_type": content_type,
+            "image_size": len(image_bytes),
+            "message": (
+                "이미지 검증 완료. "
+                "AI 추론은 아직 연결되지 않았습니다."
+            )
         })
 
-    # 9. SageMaker 연동 전 임시 응답
+    # -----------------------------------------------------
+    # 10. SageMaker AI 추론
+    # -----------------------------------------------------
+
+    try:
+        model_result = invoke_model(
+            image_bytes,
+            content_type,
+            endpoint_name
+        )
+
+    except ValueError:
+        logger.exception("Invalid threshold configuration")
+
+        return error_response(
+            500,
+            "CONFIG_ERROR",
+            "AI 임계값 설정이 올바르지 않습니다."
+        )
+
+    # 오류 발생 시 이미 HTTP 응답 형식으로 반환됨
+
+    if "statusCode" in model_result:
+        return model_result
+
+    # -----------------------------------------------------
+    # 11. AI 거부 결과 처리
+    # -----------------------------------------------------
+
+    if model_result["status"] == "rejected":
+
+        reject_reason = model_result["reject_reason"]
+
+        if reject_reason == "not_food":
+
+            return response(422, {
+                "error": {
+                    "type": "NOT_FOOD",
+                    "message": "음식 사진이 아닙니다."
+                },
+                "request_id": request_id,
+                "model_result": model_result
+            })
+
+        if reject_reason == "low_confidence":
+
+            return response(422, {
+                "error": {
+                    "type": "LOW_CONFIDENCE",
+                    "message": "음식을 정확하게 판단하기 어렵습니다."
+                },
+                "request_id": request_id,
+                "model_result": model_result
+            })
+
+    # -----------------------------------------------------
+    # 12. AI 분류 성공
+    # -----------------------------------------------------
+
+    # DynamoDB에서 음식 영양정보 조회
+    food_id = model_result["food_id"]
+
+    try:
+        nutrition = get_food_nutrition(food_id)
+
+    except ClientError:
+        logger.exception("DynamoDB lookup failed")
+
+        return error_response(
+            502,
+            "NUTRITION_ERROR",
+            "영양정보 조회 중 오류가 발생했습니다."
+        )
+
+    if nutrition is None:
+        return error_response(
+            502,
+            "NUTRITION_NOT_FOUND",
+            "해당 음식의 영양정보가 등록되지 않았습니다."
+        )
+
+    # 최종 분석 결과
     return response(200, {
-        "status": "image_validated",
+        "status": "success",
         "request_id": request_id,
-        "s3_key": s3_key,
-        "content_type": content_type,
-        "image_size": len(image_bytes),
-        "message": "이미지 검증 완료. AI 추론은 아직 연결되지 않았습니다."
+        "food_id": food_id,
+        "confidence": model_result["confidence"],
+        "top_k": model_result["top_k"],
+        "model_version": model_result["model_version"],
+        "classes_version": model_result["classes_version"],
+        "threshold": model_result["threshold"],
+        "nutrition": nutrition
     })

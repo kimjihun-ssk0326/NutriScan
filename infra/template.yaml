@@ -7,6 +7,10 @@ Parameters:
     Type: String
     Default: nutriscan-uploads-seoul-269ccea90d75
 
+  FoodTableName:
+    Type: String
+    Default: NutriScan-FoodNutrition
+
 Resources:
 
   NutriScanHttpApi:
@@ -84,10 +88,13 @@ Resources:
       Environment:
         Variables:
           UPLOAD_BUCKET: !Ref UploadBucketName
+          FOOD_TABLE_NAME: !Ref FoodTableName
+          MODEL_THRESHOLD: '0.60'
 
       Policies:
         - Version: '2012-10-17'
           Statement:
+
             - Sid: ReadUploadedImages
               Effect: Allow
               Action:
@@ -103,6 +110,12 @@ Resources:
                 StringLike:
                   s3:prefix:
                     - 'uploads/*'
+
+            - Sid: ReadFoodNutrition
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FoodTableName}'
 
       Events:
         AnalyzeApi:
