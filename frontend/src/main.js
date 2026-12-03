@@ -59,7 +59,7 @@ document.querySelector('#app').innerHTML = `
         </div>
 
         <button class="analyze-btn" id="analyzeBtn" disabled>
-          사진 업로드하기
+          사진 업로드 및 분석하기
         </button>
 
         <p class="status" id="statusText" role="status"></p>
@@ -257,21 +257,87 @@ analyzeBtn.addEventListener('click', async () => {
       )
     }
 
-    // ⑤ 업로드 성공
+    // ⑤ S3 업로드 성공
+    console.log('S3 upload successful:', presign.s3_key)
+
+    // ⑥ Analyze Lambda 호출
     statusText.textContent =
-      '✅ 음식 사진이 AWS S3에 정상적으로 저장되었습니다!'
+      '사진 업로드 완료! 이미지를 검증하고 있습니다...'
 
-    console.log('S3 upload successful')
+    const analyzeResponse = await fetch(
+      `${API_URL}/analyze`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          s3_key: presign.s3_key
+        })
+      }
+    )
 
-    // AI 분석 기능은 추후 연결
-    // POST /analyze
-    // Body: { s3_key: presign.s3_key }
+    const analyzeResult = await analyzeResponse.json()
 
+    if (!analyzeResponse.ok) {
+      const errorMessage =
+        analyzeResult.error?.message ||
+        `분석 요청 실패 (HTTP ${analyzeResponse.status})`
+
+      statusText.textContent = `❌ ${errorMessage}`
+      return
+    }
+
+    if (analyzeResult.status === 'image_validated') {
+      statusText.textContent =
+        '✅ 이미지 검증 완료! AI 모델 연결을 준비 중입니다.'
+      return
+    }
+
+    if (analyzeResult.status === 'success') {
+      const nutrition = analyzeResult.nutrition
+
+      if (!nutrition) {
+        throw new Error('영양정보가 반환되지 않았습니다.')
+      }
+
+      document.querySelector('.nutrition-result')?.remove()
+
+      const resultBox = document.createElement('section')
+      resultBox.className = 'nutrition-result'
+      resultBox.style.cssText =
+        'padding:24px;margin-top:20px;border-radius:16px;background:#f0fdf4;'
+
+      const rows = [
+        ['음식', nutrition.name_ko],
+        ['영양정보 기준', nutrition.basis],
+        ['칼로리', `${nutrition.kcal} kcal`],
+        ['탄수화물', `${nutrition.carbs_g} g`],
+        ['단백질', `${nutrition.protein_g} g`],
+        ['지방', `${nutrition.fat_g} g`],
+        ['AI 신뢰도', `${(analyzeResult.confidence * 100).toFixed(1)}%`]
+      ]
+
+      rows.forEach(([label, value]) => {
+        const p = document.createElement('p')
+        p.textContent = `${label}: ${value}`
+        resultBox.appendChild(p)
+      })
+
+      document.querySelector('.upload-card').appendChild(resultBox)
+
+      statusText.textContent = '✅ 음식 분석이 완료되었습니다!'
+      return
+    }
+
+    statusText.textContent =
+      '분석 응답을 받았지만 예상하지 못한 상태입니다.'
   } catch (error) {
     console.error('Upload failed:', error.message)
 
     statusText.textContent =
-      `❌ 업로드 실패: ${error.message}`
+      `❌ 처리 실패: ${error.message}`
 
   } finally {
     isUploading = false
