@@ -112,6 +112,33 @@ let selectedFile = null
 let previewUrl = null
 let isUploading = false
 
+// 이전 분석 카드와 안내 메시지 제거
+function clearAnalysisResult() {
+  document.querySelector('.nutrition-result')?.remove()
+  document.querySelector('.analysis-detail')?.remove()
+}
+
+// HTML 문자열로 외부 응답을 삽입하지 않고 textContent만 사용
+function addResultMessage(message, isDemo = false) {
+  const box = document.createElement('div')
+  box.className = 'analysis-detail'
+
+  box.style.cssText =
+    'margin-top:16px;padding:16px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fff;'
+
+  const p = document.createElement('p')
+  p.textContent = message
+  box.appendChild(p)
+
+  if (isDemo) {
+    const hint = document.createElement('small')
+    hint.textContent = '개발용 모의 결과이며 실제 AI 판별이 아닙니다.'
+    box.appendChild(hint)
+  }
+
+  document.querySelector('.upload-card').appendChild(box)
+}
+
 // ================================
 // 3. 이미지 선택 및 미리보기
 // ================================
@@ -132,6 +159,9 @@ imageInput.addEventListener('change', () => {
   const file = imageInput.files[0]
 
   if (!file) return
+
+  // 새 사진 선택 시 이전 분석 결과 제거
+  clearAnalysisResult()
 
   // 이전 이미지 상태 초기화
   selectedFile = null
@@ -178,6 +208,9 @@ imageInput.addEventListener('change', () => {
 
 analyzeBtn.addEventListener('click', async () => {
   if (!selectedFile || isUploading) return
+
+  // 새 분석 시작 시 이전 결과 제거
+  clearAnalysisResult()
 
   isUploading = true
   analyzeBtn.disabled = true
@@ -278,22 +311,115 @@ analyzeBtn.addEventListener('click', async () => {
       }
     )
 
-    const analyzeResult = await analyzeResponse.json()
+    let analyzeResult = await analyzeResponse.json()
+    let resultOk = analyzeResponse.ok
 
-    if (!analyzeResponse.ok) {
+    // =====================================
+    // 개발용 모의 AI 결과 테스트
+    // =====================================
+    // ?mock=true
+    // ?mock=not_food
+    // ?mock=low_confidence
+    //
+    // 실제 배포 빌드에서는 작동하지 않음
+
+    const mockKind = import.meta.env.DEV
+      ? new URLSearchParams(window.location.search).get('mock')
+      : null
+
+    const isMock = Boolean(
+      mockKind &&
+      ['true', 'not_food', 'low_confidence'].includes(mockKind)
+    )
+
+    // API 호출과 이미지 검증이 성공한 경우에만 모의 결과 표시
+    if (
+      isMock &&
+      analyzeResponse.ok &&
+      analyzeResult.status === 'image_validated'
+    ) {
+      if (mockKind === 'true') {
+        analyzeResult = {
+          status: 'success',
+          food_id: 'bibimbap',
+          confidence: 0.9312,
+          nutrition: {
+            food_id: 'bibimbap',
+            name_ko: '비빔밥',
+            basis: '100g',
+            kcal: 142,
+            carbs_g: 18.84,
+            protein_g: 6.86,
+            fat_g: 4.32
+          }
+        }
+      } else {
+        analyzeResult = {
+          error: {
+            type: mockKind === 'not_food'
+              ? 'NOT_FOOD'
+              : 'LOW_CONFIDENCE',
+
+            message: mockKind === 'not_food'
+              ? '음식 사진이 아닙니다.'
+              : '음식을 정확하게 판단하기 어렵습니다.'
+          }
+        }
+
+        resultOk = false
+      }
+    }
+
+    // =====================================
+    // ⑦ HTTP 422 등 분석 오류 처리
+    // =====================================
+
+    if (!resultOk) {
+      const errorType = analyzeResult.error?.type
+
       const errorMessage =
         analyzeResult.error?.message ||
         `분석 요청 실패 (HTTP ${analyzeResponse.status})`
 
-      statusText.textContent = `❌ ${errorMessage}`
+      if (errorType === 'NOT_FOOD') {
+        statusText.textContent =
+          '🍽️ 음식이 아닌 사진으로 판단됐습니다.'
+
+        addResultMessage(
+          '음식이 나온 사진을 선택한 뒤 다시 시도해 주세요.',
+          isMock
+        )
+
+      } else if (errorType === 'LOW_CONFIDENCE') {
+        statusText.textContent =
+          '🔎 음식을 정확하게 판별하지 못했습니다.'
+
+        addResultMessage(
+          '음식이 선명하게 보이는 사진으로 다시 시도해 주세요.',
+          isMock
+        )
+
+      } else {
+        statusText.textContent = `❌ ${errorMessage}`
+      }
+
       return
     }
+
+    // =====================================
+    // ⑧ 이미지 검증 완료
+    // =====================================
 
     if (analyzeResult.status === 'image_validated') {
       statusText.textContent =
         '✅ 이미지 검증 완료! AI 모델 연결을 준비 중입니다.'
+
       return
     }
+
+    // =====================================
+    // ⑨ 음식 영양정보 결과 표시
+    // =====================================
 
     if (analyzeResult.status === 'success') {
       const nutrition = analyzeResult.nutrition
@@ -302,12 +428,24 @@ analyzeBtn.addEventListener('click', async () => {
         throw new Error('영양정보가 반환되지 않았습니다.')
       }
 
-      document.querySelector('.nutrition-result')?.remove()
-
       const resultBox = document.createElement('section')
+
       resultBox.className = 'nutrition-result'
+
       resultBox.style.cssText =
-        'padding:24px;margin-top:20px;border-radius:16px;background:#f0fdf4;'
+        'padding:24px;margin-top:20px;border-radius:16px;background:#f0fdf4;text-align:left;'
+
+      // 모의 테스트임을 명확히 표시
+      if (isMock) {
+        const label = document.createElement('p')
+
+        label.textContent =
+          '🧪 개발용 모의 분석 결과 (실제 AI 분석 아님)'
+
+        label.style.fontWeight = 'bold'
+
+        resultBox.appendChild(label)
+      }
 
       const rows = [
         ['음식', nutrition.name_ko],
@@ -316,23 +454,40 @@ analyzeBtn.addEventListener('click', async () => {
         ['탄수화물', `${nutrition.carbs_g} g`],
         ['단백질', `${nutrition.protein_g} g`],
         ['지방', `${nutrition.fat_g} g`],
-        ['AI 신뢰도', `${(analyzeResult.confidence * 100).toFixed(1)}%`]
+        [
+          'AI 신뢰도',
+          `${(analyzeResult.confidence * 100).toFixed(1)}%`
+        ]
       ]
 
       rows.forEach(([label, value]) => {
         const p = document.createElement('p')
+
         p.textContent = `${label}: ${value}`
+
         resultBox.appendChild(p)
       })
 
+      // 100g/100ml 기준 안내
+      const caution = document.createElement('small')
+
+      caution.textContent =
+        `영양값은 ${nutrition.basis} 기준이며 사진 속 실제 섭취량을 나타내지 않습니다.`
+
+      resultBox.appendChild(caution)
+
       document.querySelector('.upload-card').appendChild(resultBox)
 
-      statusText.textContent = '✅ 음식 분석이 완료되었습니다!'
+      statusText.textContent = isMock
+        ? '✅ 모의 영양정보 화면 테스트 완료'
+        : '✅ 음식 분석이 완료되었습니다!'
+
       return
     }
 
     statusText.textContent =
       '분석 응답을 받았지만 예상하지 못한 상태입니다.'
+
   } catch (error) {
     console.error('Upload failed:', error.message)
 
@@ -408,6 +563,9 @@ loginBtn.addEventListener('click', async () => {
     if (user) {
       await logout()
 
+      // 로그아웃 시 이전 분석 결과 제거
+      clearAnalysisResult()
+
       loginBtn.textContent = '로그인'
       loginPassword.value = ''
 
@@ -461,6 +619,7 @@ loginForm.addEventListener('submit', async (event) => {
         `추가 인증이 필요합니다: ${
           result.nextStep?.signInStep ?? '확인 필요'
         }`
+
       return
     }
 
