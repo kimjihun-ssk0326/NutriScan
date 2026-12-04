@@ -40,7 +40,7 @@
 **threshold 규칙**
 - 허용 범위: `0.30` 이상 `0.95` 이하, 소수 둘째 자리까지
 - 범위를 벗어나거나 숫자가 아니면 `INVALID_THRESHOLD` 오류 (아래 4절)
-- **기본값 τ는 아직 정하지 않았다.** 검증셋으로 정한 뒤(`ai-rejection-threshold`) 이 문서와 모델 카드에 적는다. 그 전까지 연동 시험은 임시값 `0.60`을 쓴다.
+- **기본값 τ = `0.40` (베이스라인 기준 임시값).** 검증셋 비교 근거는 `docs/ai-rejection-threshold.md`. 최종 모델이 정해지면 같은 방법으로 다시 정하고, 모델 카드의 `threshold_status`를 `validated`로 바꾼다.
 
 ## 3. 정상 응답 (Endpoint → Lambda)
 
@@ -81,7 +81,7 @@
     {"food_id": "kimchi_fried_rice", "confidence": 0.0281},
     {"food_id": "bulgogi", "confidence": 0.0107}
   ],
-  "threshold": 0.6,
+  "threshold": 0.4,
   "model_version": "mnv3l-c1-20261201-fa143d48",
   "classes_version": "v1",
   "inference_ms": 48.3
@@ -101,7 +101,7 @@
     {"food_id": "gyeranmari", "confidence": 0.0032},
     {"food_id": "mandu", "confidence": 0.0021}
   ],
-  "threshold": 0.6,
+  "threshold": 0.4,
   "model_version": "mnv3l-c1-20261201-fa143d48",
   "classes_version": "v1",
   "inference_ms": 47.9
@@ -114,14 +114,14 @@
 {
   "status": "rejected",
   "food_id": null,
-  "confidence": 0.4120,
+  "confidence": 0.3120,
   "reject_reason": "low_confidence",
   "top_k": [
-    {"food_id": "bulgogi", "confidence": 0.4120},
-    {"food_id": "jeyuk_bokkeum", "confidence": 0.3856},
+    {"food_id": "bulgogi", "confidence": 0.3120},
+    {"food_id": "jeyuk_bokkeum", "confidence": 0.2856},
     {"food_id": "samgyeopsal", "confidence": 0.0915}
   ],
-  "threshold": 0.6,
+  "threshold": 0.4,
   "model_version": "mnv3l-c1-20261201-fa143d48",
   "classes_version": "v1",
   "inference_ms": 49.1
@@ -196,7 +196,7 @@ model.tar.gz
 **만드는 법**: Colab `runs/<run>` 폴더를 `ml/models/`에 받은 뒤
 
 ```
-python ml/inference/package_model.py ml/models/<run> --threshold 0.60 --threshold-status provisional
+python ml/inference/package_model.py ml/models/<run> --threshold 0.40 --threshold-status provisional
 ```
 
 `model.pt` SHA-256을 `summary.json`과 대조하고, `classes-v1.json`이 `data/classes-v1.json`과 같은지 확인한 다음 `ml/models/package/<model_version>/`에 만든다. `ml/models/`는 git에 올리지 않는다.
@@ -210,5 +210,5 @@ python ml/inference/package_model.py ml/models/<run> --threshold 0.60 --threshol
 - [ ] 요청 형식: 원본 바이트 + `CustomAttributes`의 threshold
 - [ ] 응답 필드 이름과 거부 규칙
 - [ ] 5절의 HTTP 변환 (특히 거부를 422로 할지)
-- [ ] threshold 허용 범위 0.30~0.95, 기본값은 검증 후 확정
+- [ ] threshold 허용 범위 0.30~0.95, 기본값 0.40 (최종 모델로 다시 확정)
 - [ ] SageMaker PyTorch 컨테이너 버전과 인스턴스 종류 (`docs/ai-quality-target.md`의 지연 측정과 연결)

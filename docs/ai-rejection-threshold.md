@@ -2,7 +2,7 @@
 
 - 담당: AI·데이터
 - 작성일: 2026-12-04
-- 상태: **베이스라인 기준 제안 — 최종 모델이 정해지면 같은 방법으로 다시 정한다**
+- 상태: **베이스라인 모델 기본값으로 적용 (임시) — 최종 모델이 정해지면 같은 방법으로 다시 정한다**
 - 관련 진행표: `ai-rejection-threshold`
 - 관련 문서: `docs/ai-inference-contract.md` (거부 규칙), `docs/ai-quality-target.md` (거부 성능 목표)
 - 재현: `python ml/evaluation/threshold_sweep.py <압축 푼 모델 패키지>`
