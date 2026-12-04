@@ -56,7 +56,7 @@
 | `reject_reason` | `null` \| `"not_food"` \| `"low_confidence"` | 거부 이유 |
 | `top_k` | array | 확률이 높은 순서로 3개, `{food_id, confidence}`. `not_food`도 포함될 수 있음 |
 | `threshold` | number | 이번 판단에 쓴 임계값 |
-| `model_version` | string | 예: `mnv3l-c1-20261202-453bc4b2` (모델·클래스 버전·날짜·가중치 SHA-256 앞 8자리) |
+| `model_version` | string | 예: `mnv3l-c1-20261201-fa143d48` (모델·클래스 버전·날짜·가중치 SHA-256 앞 8자리) |
 | `classes_version` | string | `"v1"` — `data/classes-v1.json`의 `version` |
 | `inference_ms` | number | 전처리+추론 시간 (모델 로딩·네트워크 제외) |
 
@@ -82,7 +82,7 @@
     {"food_id": "bulgogi", "confidence": 0.0107}
   ],
   "threshold": 0.6,
-  "model_version": "mnv3l-c1-20261202-453bc4b2",
+  "model_version": "mnv3l-c1-20261201-fa143d48",
   "classes_version": "v1",
   "inference_ms": 48.3
 }
@@ -102,7 +102,7 @@
     {"food_id": "mandu", "confidence": 0.0021}
   ],
   "threshold": 0.6,
-  "model_version": "mnv3l-c1-20261202-453bc4b2",
+  "model_version": "mnv3l-c1-20261201-fa143d48",
   "classes_version": "v1",
   "inference_ms": 47.9
 }
@@ -122,7 +122,7 @@
     {"food_id": "samgyeopsal", "confidence": 0.0915}
   ],
   "threshold": 0.6,
-  "model_version": "mnv3l-c1-20261202-453bc4b2",
+  "model_version": "mnv3l-c1-20261201-fa143d48",
   "classes_version": "v1",
   "inference_ms": 49.1
 }
@@ -187,11 +187,23 @@ model.tar.gz
 ├── classes-v1.json          # index ↔ food_id
 ├── model-card.json          # model_version, SHA-256, 전처리, 기본 threshold, 평가 결과 요약
 └── code/
-    ├── inference.py         # model_fn · input_fn · predict_fn · output_fn
-    └── requirements.txt     # 추가 의존성 (Pillow 등)
+    ├── inference.py         # model_fn · transform_fn
+    └── requirements.txt     # 비어 있음 (torch·torchvision·Pillow는 컨테이너에 포함)
 ```
 
 함께 전달: 샘플 이미지 3장(받아들임·음식 아님·확신 부족)과 각각의 예상 응답 JSON, `model.tar.gz`의 SHA-256.
+
+**만드는 법**: Colab `runs/<run>` 폴더를 `ml/models/`에 받은 뒤
+
+```
+python ml/inference/package_model.py ml/models/<run> --threshold 0.60 --threshold-status provisional
+```
+
+`model.pt` SHA-256을 `summary.json`과 대조하고, `classes-v1.json`이 `data/classes-v1.json`과 같은지 확인한 다음 `ml/models/package/<model_version>/`에 만든다. `ml/models/`는 git에 올리지 않는다.
+
+**검증**: `python -m unittest ml/inference/test_inference.py` (`NUTRISCAN_MODEL_DIR`에 압축 푼 패키지 폴더를 주면 실제 모델로 끝까지 시험). 한 장만 돌려 보려면 `python ml/inference/inference.py <패키지 폴더> <이미지>`.
+
+**`transform_fn`을 쓰는 이유**: SageMaker 툴킷은 예외가 나면 응답 본문에 스택 트레이스를 붙인다. 4절의 JSON 오류 본문과 상태 코드를 그대로 돌려주려고 `transform_fn`에서 요청 context로 상태를 직접 정한다. context를 넘겨주지 않는 옛 툴킷에서는 `GenericInferenceToolkitError`로 상태만 맞추고, 본문 끝에 트레이스가 붙을 수 있다. **실제 Endpoint에서 오류 응답 형태와 `CustomAttributes` 전달을 확인해야 한다** (클라우드 담당).
 
 ## 8. 확인 요청 (클라우드·백엔드)
 
