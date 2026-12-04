@@ -106,9 +106,18 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--threads", type=int, default=None)
     ap.add_argument("--max-batches", type=int, default=None, help="에포크마다 이 배치 수만 (속도 측정용)")
+    ap.add_argument("--coco-train-limit", type=int, default=None,
+                    help="학습셋의 COCO not_food를 이 장수만 쓴다 (검증·시험셋은 그대로)")
+    ap.add_argument("--finetune-epochs", type=int, default=None)
+    ap.add_argument("--label-smoothing", type=float, default=None)
     args = ap.parse_args()
 
     keep_awake()
+    if args.finetune_epochs is not None:
+        CONFIG["finetune_epochs"] = args.finetune_epochs
+    if args.label_smoothing is not None:
+        CONFIG["label_smoothing"] = args.label_smoothing
+    CONFIG["coco_train_limit"] = args.coco_train_limit
     if args.threads:
         torch.set_num_threads(args.threads)
     random.seed(CONFIG["seed"]); np.random.seed(CONFIG["seed"]); torch.manual_seed(CONFIG["seed"])
@@ -142,9 +151,17 @@ def main():
         transforms.ToTensor(),
         transforms.Normalize(MEAN, STD),
     ])
-    train_ds = SplitDataset([r for r in rows if r["split"] == "train"], class_ids, train_tf)
+    train_rows = [r for r in rows if r["split"] == "train"]
+    if args.coco_train_limit is not None:
+        coco = sorted(r["file"] for r in train_rows if r["file"].startswith("not_food/coco_"))
+        keep = set(random.Random(CONFIG["seed"]).sample(coco, min(args.coco_train_limit, len(coco))))
+        train_rows = [r for r in train_rows if not r["file"].startswith("not_food/coco_") or r["file"] in keep]
+        (run_dir / "coco-train-kept.txt").write_text("".join(f + "\n" for f in sorted(keep)), encoding="utf-8")
+    train_ds = SplitDataset(train_rows, class_ids, train_tf)
     val_ds = SplitDataset([r for r in rows if r["split"] == "val"], class_ids, eval_tf)
-    log(f"split {split_path.name}: train {len(train_ds)}, val {len(val_ds)} · device {device} · threads {torch.get_num_threads()}")
+    nf_train = sum(1 for r in train_rows if r["class"] == "not_food")
+    log(f"split {split_path.name}: train {len(train_ds)} (not_food {nf_train}), val {len(val_ds)} · device {device} · "
+        f"threads {torch.get_num_threads()} · config {CONFIG}")
 
     g = torch.Generator(); g.manual_seed(CONFIG["seed"])
     kw = dict(batch_size=CONFIG["batch_size"], num_workers=args.workers, persistent_workers=args.workers > 0)
