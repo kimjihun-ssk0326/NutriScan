@@ -1,0 +1,18 @@
+{
+  "model_version": "mnv3l-c1-20261204-d7b82b40",
+  "image": "KakaoTalk_20261204_131016825_01.jpg",
+  "image_bytes": 687567,
+  "runs": 100,
+  "model_load_ms": 107.1,
+  "mean_ms": 37.6,
+  "p50_ms": 35.9,
+  "p95_ms": 51.6,
+  "max_ms": 64.0,
+  "environment": {
+    "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "logical_cpus": 16,
+    "torch_threads": 1,
+    "python": "3.13.5",
+    "torch": "2.14.1+cpu"
+  }
+}
