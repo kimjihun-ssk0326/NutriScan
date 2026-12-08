@@ -1,5 +1,6 @@
 import os
-from decimal import Decimal
+import re
+from decimal import Decimal, ROUND_HALF_UP
 
 import boto3
 from botocore.exceptions import ClientError
@@ -19,6 +20,53 @@ def to_json_number(value):
     if isinstance(value, Decimal):
         return float(value)
     return value
+
+
+SERVING_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(g|ml)\s*$")
+BASIS_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(g|ml)\s*$")
+
+
+def round_dec(value, places):
+    return float(value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def per_serving(item):
+    """
+    1인분 영양값 = basis(100g/100ml)당 값 × (1인분 중량 / basis)
+
+    1인분 중량은 K-FCDB의 식품중량(serving_raw, 예: "400g")을 쓴다.
+    단위가 basis와 다르거나 읽을 수 없으면 None (화면은 100g 기준만 보여 줌).
+    """
+
+    serving = SERVING_RE.match(str(item.get("serving_raw") or ""))
+    basis = BASIS_RE.match(str(item.get("basis") or ""))
+
+    if not serving or not basis or serving.group(2) != basis.group(2):
+        return None
+
+    amount = Decimal(serving.group(1))
+    basis_amount = Decimal(basis.group(1))
+
+    if amount <= 0 or basis_amount <= 0:
+        return None
+
+    ratio = amount / basis_amount
+
+    def scaled(key, places):
+        return round_dec(Decimal(str(item[key])) * ratio, places)
+
+    unit = serving.group(2)
+    amount_text = f"{amount.normalize():f}"
+
+    return {
+        "amount": float(amount),
+        "unit": unit,
+        "label": f"1인분 {amount_text}{unit}",
+        "kcal": scaled("kcal", 0),
+        "carbs_g": scaled("carbs_g", 1),
+        "protein_g": scaled("protein_g", 1),
+        "fat_g": scaled("fat_g", 1),
+    }
 
 
 def get_food_nutrition(food_id):
@@ -56,6 +104,8 @@ def get_food_nutrition(food_id):
         "carbs_g": to_json_number(item["carbs_g"]),
         "protein_g": to_json_number(item["protein_g"]),
         "fat_g": to_json_number(item["fat_g"]),
+        # 1인분 기준 (K-FCDB 식품중량). 화면과 기록 합계는 이 값을 쓴다.
+        "serving": per_serving(item),
         "nutrition_source": item.get("nutrition_source"),
         "source": item.get("source"),
         "data_version": item.get("data_version")

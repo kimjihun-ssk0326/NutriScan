@@ -25,6 +25,11 @@ function round1(value) {
   return Math.round(value * 10) / 10
 }
 
+// 1인분 값이 있으면 그 값, 없으면(이전 기록) 100g 기준 값
+function servingOf(record) {
+  return record.nutrition?.serving ?? record.nutrition ?? {}
+}
+
 function isToday(iso) {
   const d = new Date(iso)
   const now = new Date()
@@ -82,7 +87,7 @@ export function initRecords(container, { apiUrl, getIdToken }) {
 
   function renderSummary() {
     const today = records.filter((r) => r.status === 'success' && isToday(r.created_at))
-    const sum = (key) => round1(today.reduce((acc, r) => acc + (r.nutrition?.[key] ?? 0), 0))
+    const sum = (key) => round1(today.reduce((acc, r) => acc + (servingOf(r)[key] ?? 0), 0))
 
     summaryBox.replaceChildren()
 
@@ -90,7 +95,7 @@ export function initRecords(container, { apiUrl, getIdToken }) {
     const kcal = el('p', 'records-summary-kcal', `${sum('kcal')} kcal`)
     const macros = el('p', 'records-summary-macros',
       `탄수화물 ${sum('carbs_g')} g · 단백질 ${sum('protein_g')} g · 지방 ${sum('fat_g')} g`)
-    const note = el('small', 'records-summary-note', '각 음식 100g 기준 영양값의 합계입니다.')
+    const note = el('small', 'records-summary-note', '각 음식 1인분(식품영양성분 DB 식품중량) 기준 합계입니다.')
 
     summaryBox.append(title, kcal, macros, note)
   }
@@ -116,7 +121,9 @@ export function initRecords(container, { apiUrl, getIdToken }) {
     main.append(el('span', 'record-name', name))
 
     if (ok) {
-      main.append(el('span', 'record-kcal', `${record.nutrition.kcal} kcal`))
+      const serving = record.nutrition?.serving
+      main.append(el('span', 'record-kcal', `${servingOf(record).kcal} kcal`))
+      if (serving) main.append(el('span', 'record-serving', serving.label))
     }
 
     const meta = el('div', 'record-meta',

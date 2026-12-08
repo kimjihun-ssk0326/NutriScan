@@ -180,6 +180,11 @@ class HandlerMappingTest(HandlerTestBase):
         self.assertEqual(body["nutrition"]["name_ko"], "비빔밥")
         self.assertEqual(body["nutrition"]["kcal"], 142.0)
         self.assertIn("K-FCDB", body["nutrition"]["nutrition_source"])
+        # 1인분 = K-FCDB 식품중량 450g → 142 kcal × 4.5
+        serving = body["nutrition"]["serving"]
+        self.assertEqual(serving["label"], "1인분 450g")
+        self.assertEqual(serving["kcal"], 639.0)
+        self.assertEqual(serving["carbs_g"], 84.8)
         call = sm.calls[0]
         self.assertEqual(call["ContentType"], "image/jpeg")
         self.assertEqual(call["Accept"], "application/json")
@@ -198,6 +203,7 @@ class HandlerMappingTest(HandlerTestBase):
                 status, body, _ = self.run_handler(model_result(food_id=c["food_id"], top_k=top))
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["nutrition"]["name_ko"], c["name_ko"])
+                self.assertIsNotNone(body["nutrition"]["serving"], c["food_id"])
 
     def test_not_food_is_422(self):
         status, body, _ = self.run_handler(model_result(
@@ -255,6 +261,23 @@ class HandlerMappingTest(HandlerTestBase):
         self.assertEqual(sm.calls, [])
 
 
+class ServingTest(unittest.TestCase):
+
+    def test_unit_mismatch_or_bad_value_gives_none(self):
+        base = {"basis": "100g", "kcal": Decimal("100"), "carbs_g": Decimal("1"),
+                "protein_g": Decimal("1"), "fat_g": Decimal("1")}
+        for raw in ("200ml", "", None, "abc", "0g"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(nutrition.per_serving({**base, "serving_raw": raw}))
+
+    def test_decimal_amount(self):
+        item = {"basis": "100ml", "serving_raw": "136.40ml", "kcal": Decimal("148"),
+                "carbs_g": Decimal("13.71"), "protein_g": Decimal("15.4"), "fat_g": Decimal("3.7")}
+        s = nutrition.per_serving(item)
+        self.assertEqual(s["label"], "1인분 136.4ml")
+        self.assertEqual(s["kcal"], 202.0)
+
+
 class RecordAndLogTest(HandlerTestBase):
     """Analyze saves model results to the records table and logs every request."""
 
@@ -271,6 +294,8 @@ class RecordAndLogTest(HandlerTestBase):
         self.assertEqual(item["status"], "success")
         self.assertEqual(item["food_id"], "bibimbap")
         self.assertEqual(item["nutrition"]["kcal"], Decimal("142.0"))
+        self.assertEqual(item["nutrition"]["serving"]["kcal"], Decimal("639.0"))
+        self.assertEqual(item["nutrition"]["serving"]["label"], "1인분 450g")
         self.assertIsInstance(item["confidence"], Decimal)
         self.assertEqual(item["model_version"], "mnv3l-c1-20261204-d7b82b40")
         self.assertRegex(item["record_id"], r"^\d{13}-[0-9a-f]{8}$")

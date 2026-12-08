@@ -32,6 +32,14 @@ def to_decimal(value):
     return Decimal(str(value))
 
 
+def serving_snapshot(serving):
+    """1인분 값 (nutrition.per_serving 결과). 없으면 None."""
+    if not serving:
+        return None
+    return {k: to_decimal(v) if isinstance(v, (int, float)) else v
+            for k, v in serving.items()}
+
+
 def new_record_id(now_ms=None):
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     return f"{now_ms:013d}-{uuid.uuid4().hex[:8]}"
@@ -80,6 +88,7 @@ def build_item(user_id, request_id, s3_key, model_result, nutrition=None,
                 "carbs_g": to_decimal(nutrition["carbs_g"]),
                 "protein_g": to_decimal(nutrition["protein_g"]),
                 "fat_g": to_decimal(nutrition["fat_g"]),
+                "serving": serving_snapshot(nutrition.get("serving")),
                 "nutrition_source": nutrition.get("nutrition_source"),
                 "data_version": nutrition.get("data_version"),
             },

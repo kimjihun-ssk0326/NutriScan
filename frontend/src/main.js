@@ -384,7 +384,14 @@ analyzeBtn.addEventListener('click', async () => {
             kcal: 142,
             carbs_g: 18.84,
             protein_g: 6.86,
-            fat_g: 4.32
+            fat_g: 4.32,
+            serving: {
+              label: '1인분 450g',
+              kcal: 639,
+              carbs_g: 84.8,
+              protein_g: 30.9,
+              fat_g: 19.4
+            }
           }
         }
       } else {
@@ -496,13 +503,17 @@ analyzeBtn.addEventListener('click', async () => {
         resultBox.appendChild(label)
       }
 
+      // 1인분(K-FCDB 식품중량) 값이 있으면 그것을 먼저 보여 준다.
+      const serving = nutrition.serving
+      const shown = serving ?? nutrition
+
       const rows = [
         ['음식', nutrition.name_ko],
-        ['영양정보 기준', nutrition.basis],
-        ['칼로리', `${nutrition.kcal} kcal`],
-        ['탄수화물', `${nutrition.carbs_g} g`],
-        ['단백질', `${nutrition.protein_g} g`],
-        ['지방', `${nutrition.fat_g} g`],
+        ['기준', serving ? serving.label : nutrition.basis],
+        ['칼로리', `${shown.kcal} kcal`],
+        ['탄수화물', `${shown.carbs_g} g`],
+        ['단백질', `${shown.protein_g} g`],
+        ['지방', `${shown.fat_g} g`],
         [
           'AI 신뢰도',
           `${(analyzeResult.confidence * 100).toFixed(1)}%`
@@ -520,8 +531,9 @@ analyzeBtn.addEventListener('click', async () => {
       // 100g/100ml 기준 안내
       const caution = document.createElement('small')
 
-      caution.textContent =
-        `영양값은 ${nutrition.basis} 기준이며 사진 속 실제 섭취량을 나타내지 않습니다.`
+      caution.textContent = serving
+        ? `${serving.label}은 식품영양성분 DB의 1회 식품중량입니다. 실제로 먹은 양에 따라 달라집니다. (${nutrition.basis}당 ${nutrition.kcal} kcal · 탄수화물 ${nutrition.carbs_g} g · 단백질 ${nutrition.protein_g} g · 지방 ${nutrition.fat_g} g)`
+        : `영양값은 ${nutrition.basis} 기준이며 사진 속 실제 섭취량을 나타내지 않습니다.`
 
       resultBox.appendChild(caution)
 

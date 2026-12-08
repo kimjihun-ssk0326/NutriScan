@@ -16,6 +16,20 @@
 - 개발용 모의 결과(`?mock=`)와 Endpoint가 없을 때의 `image_validated`는 저장하지 않는다. 실제 모델 결과만 저장한다.
 - 기록 저장이 실패해도 분석 결과는 그대로 보여 준다. 이때 응답은 `record_saved: false`이다.
 
+## 1인분 기준
+
+화면과 오늘 합계는 **1인분** 값을 쓴다.
+
+- 1인분 중량은 K-FCDB의 식품중량(`foods-v1.json`의 `serving_raw`)이다.
+- 계산식: 1인분 값 = basis(100g/100ml)당 값 × 1인분 중량 / basis.
+- 김치찌개를 예로 들면 100g당 61 kcal이고 1인분이 400g이라 244 kcal이다.
+- 계산은 Analyze Lambda(`nutrition.per_serving`)가 한다.
+- 100g당 값도 응답에 같이 넣고, 화면에서는 작은 글씨로 보여 준다.
+
+한계:
+- 사진으로 실제 먹은 양을 재지는 않는다.
+- 일부 음식은 출처가 급식 기준이라 1인분이 작다. 예: 제육볶음 136.4ml, 물냉면 385.1ml.
+
 ## 테이블 `NutriScan-AnalysisRecords`
 
 | 키 | 값 | 이유 |
@@ -45,6 +59,8 @@
   "model_version": "mnv3l-c1-20261204-d7b82b40",
   "classes_version": "v1",
   "nutrition": {"basis": "100g", "kcal": 61, "carbs_g": 2.98, "protein_g": 3.77, "fat_g": 3.75,
+                "serving": {"amount": 400, "unit": "g", "label": "1인분 400g",
+                            "kcal": 244, "carbs_g": 11.9, "protein_g": 15.1, "fat_g": 15.0},
                 "nutrition_source": "…K-FCDB…", "data_version": "…"}
 }
 ```

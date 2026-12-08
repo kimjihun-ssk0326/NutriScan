@@ -440,3 +440,8 @@ h1 span {
     padding: 18px 16px;
   }
 }
+
+.record-serving {
+  color: #9ca3af;
+  font-size: 12px;
+}
