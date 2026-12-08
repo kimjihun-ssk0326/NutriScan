@@ -6,6 +6,22 @@
 - 배포 대상 모델: `mnv3l-c1-20261204-d7b82b40` (run `v2-AB`, τ 0.35 validated)
 - 명령은 Windows PowerShell 기준, 저장소 루트(`C:\Users\kimji\Documents\NutriScan`)에서 실행
 
+## 빠른 방법: 스크립트 한 번에
+
+아래 3~7단계(업로드, 수명 주기 확인, 빌드, 배포, Endpoint·Lambda 시험)를 `scripts/deploy-model.ps1`이 차례로 실행한다. 배포 직전에 SAM이 바뀔 자원 목록을 보여 주고 `y`를 입력해야 요금이 생기는 단계로 넘어간다.
+
+```powershell
+cd C:\Users\kimji\Documents\NutriScan
+git fetch origin
+git switch feature/sagemaker-integration
+git pull
+powershell -ExecutionPolicy Bypass -File scripts\deploy-model.ps1 -ModelZip "C:\경로\nutriscan-model-mnv3l-c1-20261204-d7b82b40.zip"
+```
+
+- 배포 없이 시험만 다시: 같은 명령 끝에 `-TestOnly`
+- 실패하면 빨간 `실패:` 줄에서 멈춘다. 화면 전체를 복사해 보고한다.
+- 9단계는 로그인 없이 Analyze Lambda를 직접 호출한다 (`uploads/e2e-test-<시각>/`에 샘플 사진을 올렸다가 끝나면 지움). 브라우저 로그인 경로는 7단계에서 따로 확인한다.
+
 ## 0. 지금 상태
 
 | 단계 | 상태 |
