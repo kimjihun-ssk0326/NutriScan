@@ -300,3 +300,143 @@ h1 span {
   margin-top: 16px;
   color: #16834b;
 }
+/* ================================
+   내가 먹은 음식 (분석 기록)
+   ================================ */
+
+.records-card {
+  max-width: 680px;
+  margin: 28px auto 0;
+  padding: 26px 30px;
+  background: white;
+  border: 1px solid #e3eee6;
+  border-radius: 24px;
+  box-shadow: 0 15px 45px rgba(29, 90, 55, 0.07);
+  text-align: left;
+}
+
+.records-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.records-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.records-refresh,
+.records-more,
+.record-delete {
+  padding: 6px 12px;
+  border: 1px solid #d5e8dc;
+  border-radius: 10px;
+  background: white;
+  color: #1a7f46;
+  font-size: 13px;
+}
+
+.records-summary {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: #f0fdf4;
+}
+
+.records-summary p {
+  margin: 0;
+}
+
+.records-summary-title {
+  color: #4b5563;
+  font-size: 14px;
+}
+
+.records-summary-kcal {
+  margin: 4px 0 !important;
+  font-size: 26px;
+  font-weight: 700;
+  color: #15803d;
+}
+
+.records-summary-macros {
+  font-size: 14px;
+}
+
+.records-summary-note {
+  color: #6b7280;
+}
+
+.records-list {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  padding: 12px 2px;
+  border-bottom: 1px solid #eef2ef;
+}
+
+.record-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.record-time {
+  color: #6b7280;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.record-name {
+  font-weight: 600;
+}
+
+.record-kcal {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.record-meta {
+  grid-column: 1;
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.record-delete {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  color: #b91c1c;
+  border-color: #f3d4d4;
+}
+
+.record-item.rejected .record-name {
+  color: #9ca3af;
+  font-weight: 500;
+}
+
+.records-empty,
+.records-status {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.records-more {
+  display: block;
+  margin: 12px auto 0;
+}
+
+@media (max-width: 650px) {
+  .records-card {
+    margin-top: 20px;
+    padding: 18px 16px;
+  }
+}

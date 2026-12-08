@@ -11,6 +11,11 @@ Parameters:
     Type: String
     Default: NutriScan-FoodNutrition
 
+  RecordsTableName:
+    Type: String
+    Default: NutriScan-AnalysisRecords
+    Description: User analysis records ("내가 먹은 음식"), created by this stack
+
   # ---------------------------------------------------------
   # AI 모델 (SageMaker)
   # ModelDataUrl이 비어 있으면 SageMaker 자원을 만들지 않고
@@ -92,7 +97,9 @@ Resources:
           - Authorization
           - Content-Type
         AllowMethods:
+          - GET
           - POST
+          - DELETE
           - OPTIONS
         MaxAge: 300
 
@@ -105,6 +112,36 @@ Resources:
               issuer: https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_vStEF0NtL
               audience:
                 - 617v87mkqneelr9hs34d8oht7e
+
+  # =========================================================
+  # 사용자 분석 기록 ("내가 먹은 음식")
+  # PK user_id (Cognito sub) / SK record_id (<epoch ms>-<hex>, 시간순)
+  # 스택을 지워도 사용자 데이터가 함께 지워지지 않도록 Retain.
+  # 정리할 때는 docs/records.md의 삭제 절차를 따른다.
+  # =========================================================
+
+  RecordsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref RecordsTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: record_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: record_id
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: project
+          Value: nutriscan
 
   PresignFunction:
     Type: AWS::Serverless::Function
@@ -157,6 +194,7 @@ Resources:
         Variables:
           UPLOAD_BUCKET: !Ref UploadBucketName
           FOOD_TABLE_NAME: !Ref FoodTableName
+          RECORDS_TABLE_NAME: !Ref RecordsTable
           MODEL_THRESHOLD: !Ref ModelThreshold
           SAGEMAKER_ENDPOINT_NAME: !If [HasModel, !GetAtt ModelEndpoint.EndpointName, '']
 
@@ -186,6 +224,12 @@ Resources:
                 - dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FoodTableName}'
 
+            - Sid: WriteAnalysisRecords
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt RecordsTable.Arn
+
             - !If
               - HasModel
               - Sid: InvokeFoodClassifier
@@ -202,6 +246,56 @@ Resources:
             ApiId: !Ref NutriScanHttpApi
             Path: /analyze
             Method: POST
+            PayloadFormatVersion: '2.0'
+
+  RecordsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: NutriScan-Records
+      CodeUri: ../backend/records/
+      Handler: handler.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 10
+      MemorySize: 128
+
+      Environment:
+        Variables:
+          RECORDS_TABLE_NAME: !Ref RecordsTable
+          UPLOAD_BUCKET: !Ref UploadBucketName
+
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadDeleteOwnRecords
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:DeleteItem
+              Resource: !GetAtt RecordsTable.Arn
+
+            # 기록을 지울 때 그 기록의 사진도 지운다 (코드에서 본인 경로인지 다시 확인)
+            - Sid: DeleteRecordImage
+              Effect: Allow
+              Action:
+                - s3:DeleteObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
+
+      Events:
+        ListRecords:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NutriScanHttpApi
+            Path: /records
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        DeleteRecord:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NutriScanHttpApi
+            Path: /records/{record_id}
+            Method: DELETE
             PayloadFormatVersion: '2.0'
 
   # =========================================================
@@ -323,6 +417,14 @@ Outputs:
   AnalyzeFunctionName:
     Description: Analyze Lambda function name
     Value: !Ref AnalyzeFunction
+
+  RecordsFunctionName:
+    Description: Records Lambda function name
+    Value: !Ref RecordsFunction
+
+  RecordsTableName:
+    Description: DynamoDB table holding user analysis records
+    Value: !Ref RecordsTable
 
   ApiUrl:
     Description: NutriScan HTTP API URL

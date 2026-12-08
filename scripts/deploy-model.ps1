@@ -16,6 +16,7 @@ param(
     [string]$Bucket = 'nutriscan-uploads-seoul-269ccea90d75',
     [string]$EndpointName = 'nutriscan-food-classifier',
     [string]$AnalyzeFunction = 'NutriScan-Analyze',
+    [string]$RecordsTable = 'NutriScan-AnalysisRecords',
     [ValidateSet('serverless', 'realtime')][string]$EndpointType = 'serverless',
     [switch]$TestOnly
 )
@@ -106,9 +107,10 @@ if (-not $TestOnly) {
 
     # -----------------------------------------------------------------------
     Step '6' "배포 ($EndpointType) - 여기서부터 요금 발생"
-    Note '곧 바뀔 자원 목록이 나옵니다. 아래만 있으면 y, 아니면 N:'
-    Note '  Add    SageMakerExecutionRole, FoodClassifierModel, FoodClassifierEndpointConfig, ModelEndpoint'
-    Note '  Modify AnalyzeFunction, AnalyzeFunctionRole'
+    Note '곧 바뀔 자원 목록이 나옵니다. 아래 범위 안이면 y, Delete/Remove가 보이면 N:'
+    Note '  처음 배포: Add SageMakerExecutionRole, FoodClassifierModel, FoodClassifierEndpointConfig, ModelEndpoint'
+    Note '  기록 기능: Add RecordsTable, RecordsFunction(+Role, 이벤트 2개)'
+    Note '  Modify    AnalyzeFunction, AnalyzeFunctionRole, NutriScanHttpApi (주소는 그대로)'
     $DeployArgs = @('deploy', '--stack-name', $StackName, '--region', $Region,
         '--capabilities', 'CAPABILITY_IAM', 'CAPABILITY_NAMED_IAM',
         '--confirm-changeset', '--no-fail-on-empty-changeset',
@@ -163,7 +165,7 @@ foreach ($Exp in Get-ChildItem (Join-Path $PkgDir 'samples') -Filter '*.expected
 if (-not $AllMatch) { Note '로컬 예상값과 다른 결과가 있습니다. 화면을 Claude에게 보내 주세요.' } else { Ok 'Endpoint 결과가 로컬 결과와 일치' }
 
 # ---------------------------------------------------------------------------
-Step '9' '실제 Analyze Lambda 시험: S3 사진 -> SageMaker -> DynamoDB 영양정보'
+Step '9' '실제 Analyze Lambda 시험: S3 사진 -> SageMaker -> DynamoDB 영양정보 -> 기록 저장'
 $Sub = 'e2e-test-' + (Get-Date -Format 'yyyyMMddHHmmss')
 $Key = "uploads/$Sub/accepted.jpg"
 aws s3 cp (Join-Path $PkgDir 'samples\accepted.jpg') "s3://$Bucket/$Key" --content-type image/jpeg --region $Region | Out-Null
@@ -187,6 +189,17 @@ if ($Resp.statusCode -eq 200 -and $Result.status -eq 'success') {
     Ok ("{0} {1}: {2} kcal, 탄수화물 {3} g, 단백질 {4} g, 지방 {5} g (신뢰도 {6:P1}, {7})" -f $N.name_ko, $N.basis, $N.kcal, $N.carbs_g, $N.protein_g, $N.fat_g, [double]$Result.confidence, $Result.model_version)
 } else {
     Fail ("예상과 다른 응답: " + $Resp.body)
+}
+Write-Host "  request_id $($Result.request_id)  latency_ms $($Result.latency_ms)"
+if ($Result.record_saved) {
+    # 시험용 가상 사용자의 기록이므로 바로 지운다 (사진은 위에서 지움)
+    $KeyJson = @{ user_id = @{ S = $Sub }; record_id = @{ S = $Result.record_id } } | ConvertTo-Json -Compress
+    $KeyPath = Join-Path $env:TEMP 'nutriscan-record-key.json'
+    Write-Utf8NoBom $KeyPath $KeyJson
+    aws dynamodb delete-item --table-name $RecordsTable --region $Region --key "file://$KeyPath" | Out-Null
+    if ($LASTEXITCODE -eq 0) { Ok "기록 저장 확인 ($($Result.record_id)), 시험 기록 삭제함" } else { Note "시험 기록 삭제 실패: $($Result.record_id)" }
+} else {
+    Note '기록이 저장되지 않았습니다 (record_saved=false). 화면을 Claude에게 보내 주세요.'
 }
 
 # ---------------------------------------------------------------------------

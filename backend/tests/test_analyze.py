@@ -39,6 +39,7 @@ os.environ["MODEL_THRESHOLD"] = "0.35"
 sys.path.insert(0, str(ANALYZE))
 import handler  # noqa: E402
 import nutrition  # noqa: E402
+import records_store  # noqa: E402
 
 from botocore.exceptions import ClientError, ReadTimeoutError  # noqa: E402
 
@@ -129,15 +130,42 @@ class FakeSageMaker:
         return {"Body": FakeBody(json.dumps(answer).encode())}
 
 
+def has_float(value):
+    if isinstance(value, float):
+        return True
+    if isinstance(value, dict):
+        return any(has_float(v) for v in value.values())
+    if isinstance(value, list):
+        return any(has_float(v) for v in value)
+    return False
+
+
+class FakeRecordsTable:
+    """NutriScan-AnalysisRecords stand-in. Set `fail` to simulate a DynamoDB error."""
+
+    def __init__(self, fail=False):
+        self.items, self.fail = [], fail
+
+    def put_item(self, Item, ConditionExpression=None):
+        if self.fail:
+            raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "PutItem")
+        # DynamoDB rejects Python floats; every number must already be Decimal
+        assert not has_float(Item), Item
+        self.items.append(Item)
+
+
 class HandlerTestBase(unittest.TestCase):
     image = None
 
-    def run_handler(self, answer, endpoint="nutriscan-food-classifier", ev=None):
+    def run_handler(self, answer, endpoint="nutriscan-food-classifier", ev=None,
+                    records=None):
         data = self.image or tiny_jpeg()
         fake_sm = FakeSageMaker(answer)
         with mock.patch.object(handler, "s3", FakeS3(data)), \
              mock.patch.object(handler, "sagemaker", fake_sm), \
              mock.patch.object(nutrition, "table", FakeFoodTable()), \
+             mock.patch.object(records_store, "table", records), \
+             mock.patch("builtins.print"), \
              mock.patch.dict(os.environ, {"SAGEMAKER_ENDPOINT_NAME": endpoint}):
             res = handler.lambda_handler(ev or event(), None)
         return res["statusCode"], json.loads(res["body"]), fake_sm
@@ -225,6 +253,82 @@ class HandlerMappingTest(HandlerTestBase):
             model_result(), ev=event(key="uploads/someone-else/abc.jpg"))
         self.assertEqual(status, 403)
         self.assertEqual(sm.calls, [])
+
+
+class RecordAndLogTest(HandlerTestBase):
+    """Analyze saves model results to the records table and logs every request."""
+
+    def test_accepted_is_saved_with_nutrition(self):
+        table = FakeRecordsTable()
+        status, body, _ = self.run_handler(model_result(), records=table)
+        self.assertEqual(status, 200)
+        self.assertTrue(body["record_saved"])
+        item = table.items[0]
+        self.assertEqual(body["record_id"], item["record_id"])
+        self.assertEqual(item["user_id"], USER)
+        self.assertEqual(item["s3_key"], KEY)
+        self.assertEqual(item["request_id"], body["request_id"])
+        self.assertEqual(item["status"], "success")
+        self.assertEqual(item["food_id"], "bibimbap")
+        self.assertEqual(item["nutrition"]["kcal"], Decimal("142.0"))
+        self.assertIsInstance(item["confidence"], Decimal)
+        self.assertEqual(item["model_version"], "mnv3l-c1-20261204-d7b82b40")
+        self.assertRegex(item["record_id"], r"^\d{13}-[0-9a-f]{8}$")
+
+    def test_rejection_is_saved_without_nutrition(self):
+        table = FakeRecordsTable()
+        status, body, _ = self.run_handler(model_result(
+            status="rejected", food_id=None, reject_reason="not_food", confidence=0.98,
+            top_k=[{"food_id": "not_food", "confidence": 0.98},
+                   {"food_id": "mandu", "confidence": 0.01},
+                   {"food_id": "kimbap", "confidence": 0.005}]), records=table)
+        self.assertEqual(status, 422)
+        self.assertTrue(body["record_saved"])
+        item = table.items[0]
+        self.assertEqual(item["status"], "not_food")
+        self.assertNotIn("nutrition", item)
+        self.assertNotIn("food_id", item)
+
+    def test_save_failure_still_returns_result(self):
+        status, body, _ = self.run_handler(model_result(), records=FakeRecordsTable(fail=True))
+        self.assertEqual(status, 200)
+        self.assertEqual(body["nutrition"]["name_ko"], "비빔밥")
+        self.assertFalse(body["record_saved"])
+        self.assertIsNone(body["record_id"])
+
+    def test_errors_are_not_saved(self):
+        table = FakeRecordsTable()
+        for answer in (ReadTimeoutError(endpoint_url="https://runtime.sagemaker"),
+                       model_result(classes_version="v2")):
+            self.run_handler(answer, records=table)
+        self.run_handler(model_result(), ev=event(key="uploads/someone-else/abc.jpg"), records=table)
+        self.run_handler(model_result(), endpoint="", records=table)
+        self.assertEqual(table.items, [])
+
+    def test_every_response_has_request_id_and_latency(self):
+        for kwargs in ({"answer": model_result()},
+                       {"answer": model_result(), "ev": event(key="uploads/x/abc.jpg")},
+                       {"answer": model_result(), "ev": {"requestContext": {}}}):
+            with self.subTest(kwargs=kwargs):
+                _, body, _ = self.run_handler(**kwargs)
+                self.assertRegex(body["request_id"], r"^[0-9a-f-]{36}$")
+                self.assertGreaterEqual(body["latency_ms"], 0)
+
+    def test_log_line_has_guide_fields_and_metrics(self):
+        with mock.patch.object(handler, "s3", FakeS3(tiny_jpeg())), \
+             mock.patch.object(handler, "sagemaker", FakeSageMaker(model_result())), \
+             mock.patch.object(nutrition, "table", FakeFoodTable()), \
+             mock.patch.object(records_store, "table", None), \
+             mock.patch.dict(os.environ, {"SAGEMAKER_ENDPOINT_NAME": "ep"}), \
+             mock.patch("builtins.print") as printed:
+            handler.lambda_handler(event(key="uploads/other/abc.jpg"), None)
+        line = json.loads(printed.call_args[0][0])
+        for field in ("request_id", "http_status", "outcome", "error_type", "latency_ms"):
+            self.assertIn(field, line)
+        self.assertEqual(line["http_status"], 403)
+        self.assertEqual(line["error_type"], "FORBIDDEN")
+        self.assertEqual(line["ErrorCount"], 1)
+        self.assertEqual(line["_aws"]["CloudWatchMetrics"][0]["Namespace"], "NutriScan")
 
 
 @unittest.skipUnless(MODEL_DIR, "set NUTRISCAN_MODEL_DIR to an extracted model package")

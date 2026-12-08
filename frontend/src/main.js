@@ -2,6 +2,7 @@ import { login, logout, getUser, getIdToken } from './auth.js'
 import './style.css'
 import { FOOD_NAMES } from './food-names.js'
 import { prepareImage, formatBytes, ImagePrepError, SERVER_LIMIT_BYTES } from './image-prep.js'
+import { initRecords } from './records.js'
 
 // AWS API Gateway 주소
 const API_URL =
@@ -67,6 +68,8 @@ document.querySelector('#app').innerHTML = `
         <p class="status" id="statusText" role="status"></p>
       </section>
 
+      <section class="records-card" id="recordsCard" hidden></section>
+
       <section class="features">
         <div class="feature">
           <span>📸</span>
@@ -109,6 +112,20 @@ const previewImage = document.querySelector('#previewImage')
 const statusText = document.querySelector('#statusText')
 
 const loginBtn = document.querySelector('#loginBtn')
+
+// "내가 먹은 음식" 기록 (로그인했을 때만 보임)
+const recordsCard = document.querySelector('#recordsCard')
+const recordsView = initRecords(recordsCard, { apiUrl: API_URL, getIdToken })
+
+function showRecords(signedIn) {
+  recordsCard.hidden = !signedIn
+
+  if (signedIn) {
+    recordsView.refresh()
+  } else {
+    recordsView.clear()
+  }
+}
 
 let selectedFile = null
 let previewUrl = null
@@ -430,6 +447,11 @@ analyzeBtn.addEventListener('click', async () => {
         statusText.textContent = `❌ ${errorMessage}`
       }
 
+      // 거부 결과도 기록에 남는다 (합계에는 포함되지 않음)
+      if (!isMock && analyzeResult.record_saved) {
+        recordsView.refresh()
+      }
+
       return
     }
 
@@ -526,9 +548,14 @@ analyzeBtn.addEventListener('click', async () => {
 
       document.querySelector('.upload-card').appendChild(resultBox)
 
-      statusText.textContent = isMock
-        ? '✅ 모의 영양정보 화면 테스트 완료'
-        : '✅ 음식 분석이 완료되었습니다!'
+      if (isMock) {
+        statusText.textContent = '✅ 모의 영양정보 화면 테스트 완료'
+      } else if (analyzeResult.record_saved) {
+        statusText.textContent = '✅ 음식 분석이 완료되었습니다! "내가 먹은 음식"에 저장했어요.'
+        recordsView.refresh()
+      } else {
+        statusText.textContent = '✅ 음식 분석이 완료되었습니다! (기록 저장은 실패했습니다)'
+      }
 
       return
     }
@@ -611,8 +638,9 @@ loginBtn.addEventListener('click', async () => {
     if (user) {
       await logout()
 
-      // 로그아웃 시 이전 분석 결과 제거
+      // 로그아웃 시 이전 분석 결과와 기록 화면 제거
       clearAnalysisResult()
+      showRecords(false)
 
       loginBtn.textContent = '로그인'
       loginPassword.value = ''
@@ -676,6 +704,8 @@ loginForm.addEventListener('submit', async (event) => {
     statusText.textContent =
       '✅ NutriScan에 로그인했습니다.'
 
+    showRecords(true)
+
     loginPassword.value = ''
     loginModal.hidden = true
 
@@ -702,6 +732,8 @@ async function initializeAuth() {
   } else {
     loginBtn.textContent = '로그인'
   }
+
+  showRecords(Boolean(user))
 }
 
 initializeAuth()

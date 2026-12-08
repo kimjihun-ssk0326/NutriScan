@@ -26,7 +26,7 @@ from records_store import save_record
 # 5. SageMaker Endpoint 호출
 # 6. AI 결과 검증
 # 7. AI 결과를 HTTP 응답으로 변환
-# 8. 분류 성공 결과를 사용자 분석 기록에 저장
+# 8. 모델 결과(성공·거부)를 사용자 분석 기록에 저장
 #
 # SageMaker Endpoint 미설정 시 기존 이미지 검증 기능 유지
 # =========================================================
@@ -354,21 +354,43 @@ def invoke_model(image_bytes, content_type, endpoint_name):
 
 
 # =========================================================
-# 구조화 로그 (CloudWatch Logs Insights로 집계)
+# 구조화 로그 + CloudWatch 사용자 정의 지표 (Embedded Metric Format)
+#
+# 모든 요청이 한 줄씩 남는다: request_id, http_status, error_type,
+# latency_ms, model_version ... → Logs Insights로 요청 추적
+# 같은 줄의 _aws 블록이 NutriScan 네임스페이스 지표가 된다
+# (PutMetricData 권한·추가 API 호출 없이 로그에서 지표 생성).
 # =========================================================
 
-def log_analysis(request_id, started, http_status, model_result=None,
-                 error_type=None):
+METRIC_NAMESPACE = "NutriScan"
+
+
+def outcome_of(http_status):
+    if http_status == 200:
+        return "success"
+    if http_status == 422:
+        return "rejected"   # 모델이 정상 동작해 거부한 결과
+    if http_status < 500:
+        return "client_error"
+    return "server_error"
+
+
+def log_analysis(request_id, http_status, latency_ms, model_result=None,
+                 error_type=None, record_id=None):
+
+    outcome = outcome_of(http_status)
 
     record = {
         "event": "analysis",
         "request_id": request_id,
         "http_status": http_status,
+        "outcome": outcome,
         "error_type": error_type,
-        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        "latency_ms": latency_ms,
+        "record_id": record_id,
     }
 
-    if isinstance(model_result, dict) and "statusCode" not in model_result:
+    if isinstance(model_result, dict):
         record.update({
             "model_status": model_result.get("status"),
             "food_id": model_result.get("food_id"),
@@ -379,7 +401,41 @@ def log_analysis(request_id, started, http_status, model_result=None,
             "inference_ms": model_result.get("inference_ms"),
         })
 
-    logger.info(json.dumps(record, ensure_ascii=False))
+    record.update({
+        "_aws": {
+            "Timestamp": int(time.time() * 1000),
+            "CloudWatchMetrics": [{
+                "Namespace": METRIC_NAMESPACE,
+                "Dimensions": [["Service"]],
+                "Metrics": [
+                    {"Name": "LatencyMs", "Unit": "Milliseconds"},
+                    {"Name": "SuccessCount", "Unit": "Count"},
+                    {"Name": "RejectedCount", "Unit": "Count"},
+                    {"Name": "ErrorCount", "Unit": "Count"},
+                ],
+            }],
+        },
+        "Service": "Analyze",
+        "LatencyMs": latency_ms,
+        "SuccessCount": 1 if outcome == "success" else 0,
+        "RejectedCount": 1 if outcome == "rejected" else 0,
+        "ErrorCount": 1 if outcome in ("client_error", "server_error") else 0,
+    })
+
+    # EMF는 로그 한 줄이 JSON 그 자체여야 하므로 logger 대신 print
+    print(json.dumps(record, ensure_ascii=False))
+
+
+# =========================================================
+# 분석 기록 저장
+# =========================================================
+
+def store_record(user_id, request_id, s3_key, model_result, nutrition=None):
+    try:
+        return save_record(user_id, request_id, s3_key, model_result, nutrition)
+    except (ClientError, BotoCoreError):
+        logger.exception("Record save failed")
+        return None
 
 
 # =========================================================
@@ -387,9 +443,41 @@ def log_analysis(request_id, started, http_status, model_result=None,
 # =========================================================
 
 def lambda_handler(event, context):
+    """
+    모든 응답에 request_id와 latency_ms를 붙이고, 모든 요청을 로그로 남긴다.
+    실제 처리는 handle_request가 한다.
+    """
 
     request_id = str(uuid.uuid4())
     started = time.perf_counter()
+    trace = {}
+
+    try:
+        result = handle_request(event, request_id, trace)
+    except Exception:
+        logger.exception("Unhandled error")
+        result = error_response(500, "INTERNAL_ERROR", "서버 내부 오류가 발생했습니다.")
+
+    latency_ms = round((time.perf_counter() - started) * 1000, 1)
+
+    body = json.loads(result["body"])
+    body["request_id"] = request_id
+    body["latency_ms"] = latency_ms
+    result["body"] = json.dumps(body, ensure_ascii=False)
+
+    log_analysis(
+        request_id,
+        result["statusCode"],
+        latency_ms,
+        model_result=trace.get("model_result"),
+        error_type=(body.get("error") or {}).get("type"),
+        record_id=trace.get("record_id"),
+    )
+
+    return result
+
+
+def handle_request(event, request_id, trace):
 
     # -----------------------------------------------------
     # 1. Cognito 인증 사용자 확인
@@ -577,7 +665,6 @@ def lambda_handler(event, context):
 
         return response(200, {
             "status": "image_validated",
-            "request_id": request_id,
             "s3_key": s3_key,
             "content_type": content_type,
             "image_size": len(image_bytes),
@@ -610,10 +697,9 @@ def lambda_handler(event, context):
     # 오류 발생 시 이미 HTTP 응답 형식으로 반환됨
 
     if "statusCode" in model_result:
-        error_type = json.loads(model_result["body"])["error"]["type"]
-        log_analysis(request_id, started, model_result["statusCode"],
-                     error_type=error_type)
         return model_result
+
+    trace["model_result"] = model_result
 
     # -----------------------------------------------------
     # 11. AI 거부 결과 처리
@@ -623,30 +709,25 @@ def lambda_handler(event, context):
 
         reject_reason = model_result["reject_reason"]
 
-        log_analysis(request_id, started, 422, model_result,
-                     error_type=reject_reason.upper())
+        # 거부도 모델이 낸 결과이므로 상태와 함께 기록한다 (합계에는 넣지 않음)
+        record_id = store_record(user_id, request_id, s3_key, model_result)
+        trace["record_id"] = record_id
 
-        if reject_reason == "not_food":
+        messages = {
+            "not_food": ("NOT_FOOD", "음식 사진이 아닙니다."),
+            "low_confidence": ("LOW_CONFIDENCE", "음식을 정확하게 판단하기 어렵습니다."),
+        }
+        error_type, message = messages[reject_reason]
 
-            return response(422, {
-                "error": {
-                    "type": "NOT_FOOD",
-                    "message": "음식 사진이 아닙니다."
-                },
-                "request_id": request_id,
-                "model_result": model_result
-            })
-
-        if reject_reason == "low_confidence":
-
-            return response(422, {
-                "error": {
-                    "type": "LOW_CONFIDENCE",
-                    "message": "음식을 정확하게 판단하기 어렵습니다."
-                },
-                "request_id": request_id,
-                "model_result": model_result
-            })
+        return response(422, {
+            "error": {
+                "type": error_type,
+                "message": message
+            },
+            "record_id": record_id,
+            "record_saved": record_id is not None,
+            "model_result": model_result
+        })
 
     # -----------------------------------------------------
     # 12. AI 분류 성공
@@ -660,8 +741,6 @@ def lambda_handler(event, context):
 
     except ClientError:
         logger.exception("DynamoDB lookup failed")
-        log_analysis(request_id, started, 502, model_result,
-                     error_type="NUTRITION_ERROR")
 
         return error_response(
             502,
@@ -670,8 +749,6 @@ def lambda_handler(event, context):
         )
 
     if nutrition is None:
-        log_analysis(request_id, started, 502, model_result,
-                     error_type="NUTRITION_NOT_FOUND")
         return error_response(
             502,
             "NUTRITION_NOT_FOUND",
@@ -680,25 +757,16 @@ def lambda_handler(event, context):
 
     # -----------------------------------------------------
     # 13. 분석 기록 저장
-    # 실제 모델이 받아들인 결과만 저장한다 (거부·모의·image_validated 제외).
+    # 실제 모델 결과만 저장한다 (모의·image_validated는 저장하지 않음).
     # 저장에 실패해도 분석 결과는 그대로 돌려주고 record_saved로 알린다.
     # -----------------------------------------------------
 
-    record_id = None
-
-    try:
-        record_id = save_record(
-            user_id, request_id, s3_key, model_result, nutrition
-        )
-    except (ClientError, BotoCoreError):
-        logger.exception("Record save failed")
-
-    log_analysis(request_id, started, 200, model_result)
+    record_id = store_record(user_id, request_id, s3_key, model_result, nutrition)
+    trace["record_id"] = record_id
 
     # 최종 분석 결과
     return response(200, {
         "status": "success",
-        "request_id": request_id,
         "record_id": record_id,
         "record_saved": record_id is not None,
         "food_id": food_id,

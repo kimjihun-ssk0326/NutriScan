@@ -9,6 +9,10 @@ import boto3
 # =========================================================
 # 사용자 분석 기록 저장 (NutriScan-AnalysisRecords)
 #
+# Analyze Lambda가 실제 모델 결과(성공·거부)마다 1건 저장한다.
+# 입력 사진(s3_key), 요청(request_id), 모델(model_version)을 함께 남겨
+# 같은 요청의 결과를 나중에 다시 확인할 수 있다.
+#
 # 키: user_id (Cognito sub) + record_id
 # record_id = "<13자리 epoch ms>-<8자리 hex>"
 #   - 문자열 정렬 = 시간 순서라서 최신순 조회가 쉽고
@@ -33,19 +37,26 @@ def new_record_id(now_ms=None):
     return f"{now_ms:013d}-{uuid.uuid4().hex[:8]}"
 
 
-def build_item(user_id, request_id, s3_key, model_result, nutrition,
+def build_item(user_id, request_id, s3_key, model_result, nutrition=None,
                now=None):
+    """
+    status:
+        success         모델이 받아들였고 영양정보가 있음 (하루 합계에 포함)
+        not_food        모델이 음식이 아니라고 판단
+        low_confidence  모델이 확신하지 못함 (후보만 저장)
+    """
 
     now = now or datetime.now(timezone.utc)
 
-    return {
+    accepted = model_result["status"] == "accepted"
+
+    item = {
         "user_id": user_id,
         "record_id": new_record_id(int(now.timestamp() * 1000)),
         "created_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
         "request_id": request_id,
         "s3_key": s3_key,
-        "food_id": model_result["food_id"],
-        "name_ko": nutrition["name_ko"],
+        "status": "success" if accepted else model_result["reject_reason"],
         "confidence": to_decimal(model_result["confidence"]),
         "top_k": [
             {
@@ -57,19 +68,27 @@ def build_item(user_id, request_id, s3_key, model_result, nutrition,
         "threshold": to_decimal(model_result["threshold"]),
         "model_version": model_result["model_version"],
         "classes_version": model_result["classes_version"],
-        "nutrition": {
-            "basis": nutrition["basis"],
-            "kcal": to_decimal(nutrition["kcal"]),
-            "carbs_g": to_decimal(nutrition["carbs_g"]),
-            "protein_g": to_decimal(nutrition["protein_g"]),
-            "fat_g": to_decimal(nutrition["fat_g"]),
-            "nutrition_source": nutrition.get("nutrition_source"),
-            "data_version": nutrition.get("data_version"),
-        },
     }
 
+    if accepted:
+        item.update({
+            "food_id": model_result["food_id"],
+            "name_ko": nutrition["name_ko"],
+            "nutrition": {
+                "basis": nutrition["basis"],
+                "kcal": to_decimal(nutrition["kcal"]),
+                "carbs_g": to_decimal(nutrition["carbs_g"]),
+                "protein_g": to_decimal(nutrition["protein_g"]),
+                "fat_g": to_decimal(nutrition["fat_g"]),
+                "nutrition_source": nutrition.get("nutrition_source"),
+                "data_version": nutrition.get("data_version"),
+            },
+        })
 
-def save_record(user_id, request_id, s3_key, model_result, nutrition):
+    return item
+
+
+def save_record(user_id, request_id, s3_key, model_result, nutrition=None):
     """
     반환:
         str: 저장된 record_id
@@ -78,6 +97,9 @@ def save_record(user_id, request_id, s3_key, model_result, nutrition):
 
     if table is None:
         return None
+
+    if model_result["status"] == "accepted" and nutrition is None:
+        raise ValueError("accepted result needs nutrition")
 
     item = build_item(user_id, request_id, s3_key, model_result, nutrition)
 
