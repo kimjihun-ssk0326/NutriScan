@@ -1,7 +1,7 @@
 import { login, logout, getUser, getIdToken } from './auth.js'
 import './style.css'
 import { FOOD_NAMES } from './food-names.js'
-import { prepareImage, formatBytes, ImagePrepError } from './image-prep.js'
+import { prepareImage, formatBytes, ImagePrepError, SERVER_LIMIT_BYTES } from './image-prep.js'
 
 // AWS API Gateway 주소
 const API_URL =
@@ -210,9 +210,13 @@ imageInput.addEventListener('change', async () => {
 
   analyzeBtn.disabled = false
 
-  statusText.textContent = prepared.resized
-    ? `사진이 선택되었습니다. (${formatBytes(prepared.originalBytes)} → ${formatBytes(prepared.file.size)}로 줄여서 올립니다)`
-    : '사진이 선택되었습니다.'
+  if (!prepared.resized) {
+    statusText.textContent = '사진이 선택되었습니다.'
+  } else if (prepared.originalBytes > SERVER_LIMIT_BYTES) {
+    statusText.textContent = `사진이 선택되었습니다. (${formatBytes(prepared.originalBytes)} → ${formatBytes(prepared.file.size)}로 줄여서 올립니다)`
+  } else {
+    statusText.textContent = '사진이 선택되었습니다. (JPG로 변환해서 올립니다)'
+  }
 })
 
 // ================================

@@ -44,12 +44,26 @@ async function decode(file) {
   }
 }
 
+// 파일 이름/표시 형식이 아니라 실제 내용(앞부분 바이트)으로 형식을 판별한다.
+// 인터넷에서 저장한 사진은 이름이 .jpg여도 내용은 WebP인 경우가 많고,
+// 서버(Analyze Lambda)는 실제 내용이 JPEG/PNG가 아니면 거절한다.
+async function sniffType(file) {
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'image/jpeg'
+
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (png.every((b, i) => head[i] === b)) return 'image/png'
+
+  return null
+}
+
 function toJpeg(canvas, quality) {
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
 }
 
 // 반환: { file, originalBytes, resized }
-// file은 항상 image/jpeg 또는 image/png이고 2MiB 이하이다.
+// file은 항상 실제 내용이 image/jpeg 또는 image/png이고 2MiB 이하이다.
 export async function prepareImage(file) {
   if (!file || file.size === 0) {
     throw new ImagePrepError('빈 파일입니다.')
@@ -63,9 +77,17 @@ export async function prepareImage(file) {
     throw new ImagePrepError('사진 파일만 선택할 수 있습니다.')
   }
 
-  // 이미 서버 조건에 맞으면 원본 그대로 올린다 (EXIF 회전은 모델이 처리).
-  if (['image/jpeg', 'image/png'].includes(file.type) && file.size <= SERVER_LIMIT_BYTES) {
-    return { file, originalBytes: file.size, resized: false }
+  // 실제 내용이 JPEG/PNG이고 2MB 이하면 원본 그대로 올린다 (EXIF 회전은 모델이 처리).
+  // 형식 표시는 실제 내용에 맞춰 다시 붙인다.
+  const realType = await sniffType(file)
+
+  if (realType && file.size <= SERVER_LIMIT_BYTES) {
+    const same = realType === file.type
+    return {
+      file: same ? file : new File([file], file.name || 'photo', { type: realType }),
+      originalBytes: file.size,
+      resized: false
+    }
   }
 
   const source = await decode(file)
