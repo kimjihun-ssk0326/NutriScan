@@ -14,6 +14,7 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 from nutrition import get_food_nutrition
+from records_store import save_record
 
 # =========================================================
 # NutriScan Analyze Lambda
@@ -25,6 +26,7 @@ from nutrition import get_food_nutrition
 # 5. SageMaker Endpoint 호출
 # 6. AI 결과 검증
 # 7. AI 결과를 HTTP 응답으로 변환
+# 8. 분류 성공 결과를 사용자 분석 기록에 저장
 #
 # SageMaker Endpoint 미설정 시 기존 이미지 검증 기능 유지
 # =========================================================
@@ -676,12 +678,29 @@ def lambda_handler(event, context):
             "해당 음식의 영양정보가 등록되지 않았습니다."
         )
 
+    # -----------------------------------------------------
+    # 13. 분석 기록 저장
+    # 실제 모델이 받아들인 결과만 저장한다 (거부·모의·image_validated 제외).
+    # 저장에 실패해도 분석 결과는 그대로 돌려주고 record_saved로 알린다.
+    # -----------------------------------------------------
+
+    record_id = None
+
+    try:
+        record_id = save_record(
+            user_id, request_id, s3_key, model_result, nutrition
+        )
+    except (ClientError, BotoCoreError):
+        logger.exception("Record save failed")
+
     log_analysis(request_id, started, 200, model_result)
 
     # 최종 분석 결과
     return response(200, {
         "status": "success",
         "request_id": request_id,
+        "record_id": record_id,
+        "record_saved": record_id is not None,
         "food_id": food_id,
         "confidence": model_result["confidence"],
         "top_k": model_result["top_k"],

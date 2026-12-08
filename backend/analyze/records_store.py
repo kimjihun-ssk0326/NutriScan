@@ -1,0 +1,89 @@
+import os
+import time
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import boto3
+
+# =========================================================
+# 사용자 분석 기록 저장 (NutriScan-AnalysisRecords)
+#
+# 키: user_id (Cognito sub) + record_id
+# record_id = "<13자리 epoch ms>-<8자리 hex>"
+#   - 문자열 정렬 = 시간 순서라서 최신순 조회가 쉽고
+#   - URL에 그대로 넣을 수 있다 (DELETE /records/{record_id})
+# =========================================================
+
+TABLE_NAME = os.environ.get("RECORDS_TABLE_NAME", "")
+
+dynamodb = boto3.resource("dynamodb")
+table = dynamodb.Table(TABLE_NAME) if TABLE_NAME else None
+
+
+def to_decimal(value):
+    """DynamoDB는 float를 받지 않으므로 Decimal로 바꾼다."""
+    if value is None or isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
+def new_record_id(now_ms=None):
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    return f"{now_ms:013d}-{uuid.uuid4().hex[:8]}"
+
+
+def build_item(user_id, request_id, s3_key, model_result, nutrition,
+               now=None):
+
+    now = now or datetime.now(timezone.utc)
+
+    return {
+        "user_id": user_id,
+        "record_id": new_record_id(int(now.timestamp() * 1000)),
+        "created_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "request_id": request_id,
+        "s3_key": s3_key,
+        "food_id": model_result["food_id"],
+        "name_ko": nutrition["name_ko"],
+        "confidence": to_decimal(model_result["confidence"]),
+        "top_k": [
+            {
+                "food_id": item["food_id"],
+                "confidence": to_decimal(item["confidence"]),
+            }
+            for item in model_result["top_k"]
+        ],
+        "threshold": to_decimal(model_result["threshold"]),
+        "model_version": model_result["model_version"],
+        "classes_version": model_result["classes_version"],
+        "nutrition": {
+            "basis": nutrition["basis"],
+            "kcal": to_decimal(nutrition["kcal"]),
+            "carbs_g": to_decimal(nutrition["carbs_g"]),
+            "protein_g": to_decimal(nutrition["protein_g"]),
+            "fat_g": to_decimal(nutrition["fat_g"]),
+            "nutrition_source": nutrition.get("nutrition_source"),
+            "data_version": nutrition.get("data_version"),
+        },
+    }
+
+
+def save_record(user_id, request_id, s3_key, model_result, nutrition):
+    """
+    반환:
+        str: 저장된 record_id
+        None: 기록 테이블이 설정되지 않음 (저장하지 않음)
+    """
+
+    if table is None:
+        return None
+
+    item = build_item(user_id, request_id, s3_key, model_result, nutrition)
+
+    table.put_item(
+        Item=item,
+        ConditionExpression="attribute_not_exists(record_id)",
+    )
+
+    return item["record_id"]
