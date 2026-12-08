@@ -1,11 +1,18 @@
 import json
 import os
+import time
 import uuid
 import logging
 from decimal import Decimal, InvalidOperation
 
 import boto3
-from botocore.exceptions import ClientError, BotoCoreError
+from botocore.config import Config
+from botocore.exceptions import (
+    ClientError,
+    BotoCoreError,
+    ConnectTimeoutError,
+    ReadTimeoutError,
+)
 from nutrition import get_food_nutrition
 
 # =========================================================
@@ -26,7 +33,19 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 s3 = boto3.client("s3")
-sagemaker = boto3.client("sagemaker-runtime")
+
+# HTTP API는 30초, Lambda는 29초에 끊긴다.
+# Serverless Endpoint 콜드 스타트가 이보다 길면 504로 직접 안내한다.
+SAGEMAKER_READ_TIMEOUT = int(os.environ.get("SAGEMAKER_READ_TIMEOUT", "24"))
+
+sagemaker = boto3.client(
+    "sagemaker-runtime",
+    config=Config(
+        connect_timeout=3,
+        read_timeout=SAGEMAKER_READ_TIMEOUT,
+        retries={"max_attempts": 1, "mode": "standard"}
+    )
+)
 
 MAX_SIZE = 2 * 1024 * 1024
 
@@ -37,8 +56,9 @@ ALLOWED_TYPES = {
 
 EXPECTED_CLASSES_VERSION = "v1"
 
-# AI 검증 전까지 사용하는 임시 threshold
-DEFAULT_THRESHOLD = Decimal("0.60")
+# 검증셋 비교로 정한 임시 기본값 (docs/ai-rejection-threshold.md)
+# 실제 값은 SAM 파라미터 ModelThreshold → MODEL_THRESHOLD 환경변수로 받는다.
+DEFAULT_THRESHOLD = Decimal("0.40")
 
 
 # =========================================================
@@ -280,6 +300,18 @@ def invoke_model(image_bytes, content_type, endpoint_name):
         )
 
     except (
+        ReadTimeoutError,
+        ConnectTimeoutError
+    ):
+        logger.exception("SageMaker timeout")
+
+        return error_response(
+            504,
+            "MODEL_TIMEOUT",
+            "AI 모델 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요."
+        )
+
+    except (
         sagemaker.exceptions.ModelNotReadyException,
         sagemaker.exceptions.ServiceUnavailable
     ):
@@ -319,12 +351,42 @@ def invoke_model(image_bytes, content_type, endpoint_name):
 
 
 # =========================================================
+# 구조화 로그 (CloudWatch Logs Insights로 집계)
+# =========================================================
+
+def log_analysis(request_id, started, http_status, model_result=None,
+                 error_type=None):
+
+    record = {
+        "event": "analysis",
+        "request_id": request_id,
+        "http_status": http_status,
+        "error_type": error_type,
+        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+    }
+
+    if isinstance(model_result, dict) and "statusCode" not in model_result:
+        record.update({
+            "model_status": model_result.get("status"),
+            "food_id": model_result.get("food_id"),
+            "confidence": model_result.get("confidence"),
+            "reject_reason": model_result.get("reject_reason"),
+            "threshold": model_result.get("threshold"),
+            "model_version": model_result.get("model_version"),
+            "inference_ms": model_result.get("inference_ms"),
+        })
+
+    logger.info(json.dumps(record, ensure_ascii=False))
+
+
+# =========================================================
 # Lambda Handler
 # =========================================================
 
 def lambda_handler(event, context):
 
     request_id = str(uuid.uuid4())
+    started = time.perf_counter()
 
     # -----------------------------------------------------
     # 1. Cognito 인증 사용자 확인
@@ -545,6 +607,9 @@ def lambda_handler(event, context):
     # 오류 발생 시 이미 HTTP 응답 형식으로 반환됨
 
     if "statusCode" in model_result:
+        error_type = json.loads(model_result["body"])["error"]["type"]
+        log_analysis(request_id, started, model_result["statusCode"],
+                     error_type=error_type)
         return model_result
 
     # -----------------------------------------------------
@@ -554,6 +619,9 @@ def lambda_handler(event, context):
     if model_result["status"] == "rejected":
 
         reject_reason = model_result["reject_reason"]
+
+        log_analysis(request_id, started, 422, model_result,
+                     error_type=reject_reason.upper())
 
         if reject_reason == "not_food":
 
@@ -589,6 +657,8 @@ def lambda_handler(event, context):
 
     except ClientError:
         logger.exception("DynamoDB lookup failed")
+        log_analysis(request_id, started, 502, model_result,
+                     error_type="NUTRITION_ERROR")
 
         return error_response(
             502,
@@ -597,11 +667,15 @@ def lambda_handler(event, context):
         )
 
     if nutrition is None:
+        log_analysis(request_id, started, 502, model_result,
+                     error_type="NUTRITION_NOT_FOUND")
         return error_response(
             502,
             "NUTRITION_NOT_FOUND",
             "해당 음식의 영양정보가 등록되지 않았습니다."
         )
+
+    log_analysis(request_id, started, 200, model_result)
 
     # 최종 분석 결과
     return response(200, {

@@ -11,6 +11,72 @@ Parameters:
     Type: String
     Default: NutriScan-FoodNutrition
 
+  # ---------------------------------------------------------
+  # AI 모델 (SageMaker)
+  # ModelDataUrl이 비어 있으면 SageMaker 자원을 만들지 않고
+  # Analyze Lambda는 기존처럼 image_validated만 반환한다.
+  # ---------------------------------------------------------
+
+  ModelDataUrl:
+    Type: String
+    Default: ''
+    Description: >-
+      s3://<UploadBucketName>/models/<model_version>/model.tar.gz
+      (empty = do not create the SageMaker endpoint)
+
+  ModelVersion:
+    Type: String
+    Default: ''
+    Description: model_version from model-card.json (tag only, for tracing)
+
+  InferenceImageUri:
+    Type: String
+    Default: 763104351884.dkr.ecr.ap-northeast-2.amazonaws.com/pytorch-inference:2.6.0-cpu-py312-ubuntu22.04-sagemaker
+    Description: AWS Deep Learning Container for PyTorch CPU inference
+
+  EndpointName:
+    Type: String
+    Default: nutriscan-food-classifier
+    AllowedPattern: '^[a-z0-9](-*[a-z0-9])*$'
+    Description: lowercase, so the IAM resource ARN matches the endpoint ARN
+
+  EndpointType:
+    Type: String
+    Default: serverless
+    AllowedValues:
+      - serverless
+      - realtime
+    Description: >-
+      serverless = no cost while idle, slow first request (cold start).
+      realtime = always on, billed per instance hour (use for demo day only).
+
+  ServerlessMemoryMB:
+    Type: Number
+    Default: 3072
+    AllowedValues: [1024, 2048, 3072, 4096, 5120, 6144]
+
+  ServerlessMaxConcurrency:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 5
+
+  RealtimeInstanceType:
+    Type: String
+    Default: ml.m5.large
+
+  ModelThreshold:
+    Type: String
+    Default: '0.40'
+    AllowedPattern: '^0\.(3[0-9]?|[4-8][0-9]?|9[0-5]?)$'
+    Description: >-
+      Rejection threshold tau (0.30-0.95). 0.40 is the provisional value
+      chosen on the validation split (docs/ai-rejection-threshold.md).
+
+Conditions:
+  HasModel: !Not [!Equals [!Ref ModelDataUrl, '']]
+  IsServerless: !Equals [!Ref EndpointType, serverless]
+
 Resources:
 
   NutriScanHttpApi:
@@ -82,14 +148,17 @@ Resources:
       Runtime: python3.13
       Architectures:
         - arm64
-      Timeout: 15
+      # HTTP API는 최대 30초에서 응답을 끊는다.
+      # SageMaker 호출 제한(handler.py)이 이보다 짧아야 504를 직접 돌려줄 수 있다.
+      Timeout: 29
       MemorySize: 256
 
       Environment:
         Variables:
           UPLOAD_BUCKET: !Ref UploadBucketName
           FOOD_TABLE_NAME: !Ref FoodTableName
-          MODEL_THRESHOLD: '0.60'
+          MODEL_THRESHOLD: !Ref ModelThreshold
+          SAGEMAKER_ENDPOINT_NAME: !If [HasModel, !GetAtt ModelEndpoint.EndpointName, '']
 
       Policies:
         - Version: '2012-10-17'
@@ -117,6 +186,15 @@ Resources:
                 - dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FoodTableName}'
 
+            - !If
+              - HasModel
+              - Sid: InvokeFoodClassifier
+                Effect: Allow
+                Action:
+                  - sagemaker:InvokeEndpoint
+                Resource: !Sub 'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/${EndpointName}'
+              - !Ref AWS::NoValue
+
       Events:
         AnalyzeApi:
           Type: HttpApi
@@ -125,6 +203,116 @@ Resources:
             Path: /analyze
             Method: POST
             PayloadFormatVersion: '2.0'
+
+  # =========================================================
+  # SageMaker (ModelDataUrl을 넘겼을 때만 생성)
+  # =========================================================
+
+  SageMakerExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: HasModel
+    Properties:
+      # 배포 정책(infra/iam/deployer-policy.json)이 nutriscan-* 역할만 허용한다.
+      RoleName: nutriscan-sagemaker-execution-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sagemaker.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: nutriscan-sagemaker-model-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadModelArtifact
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/models/*'
+
+              - Sid: PullInferenceImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:763104351884:repository/pytorch-inference'
+
+              - Sid: EcrLogin
+                Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+
+              - Sid: WriteEndpointLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/Endpoints/*'
+
+              - Sid: EndpointMetrics
+                Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringLike:
+                    cloudwatch:namespace: /aws/sagemaker/Endpoints
+
+  # 이름을 지정하지 않는다: 모델 파일이 바뀌면 CloudFormation이
+  # 새 Model·EndpointConfig를 만들고 같은 Endpoint를 새 설정으로 교체한다.
+  FoodClassifierModel:
+    Type: AWS::SageMaker::Model
+    Condition: HasModel
+    Properties:
+      ExecutionRoleArn: !GetAtt SageMakerExecutionRole.Arn
+      PrimaryContainer:
+        Image: !Ref InferenceImageUri
+        ModelDataUrl: !Ref ModelDataUrl
+        Environment:
+          SAGEMAKER_PROGRAM: inference.py
+          SAGEMAKER_SUBMIT_DIRECTORY: /opt/ml/model/code
+          SAGEMAKER_CONTAINER_LOG_LEVEL: '20'
+          SAGEMAKER_REGION: !Ref AWS::Region
+      Tags:
+        - Key: project
+          Value: nutriscan
+        - Key: model_version
+          Value: !Ref ModelVersion
+
+  FoodClassifierEndpointConfig:
+    Type: AWS::SageMaker::EndpointConfig
+    Condition: HasModel
+    Properties:
+      ProductionVariants:
+        - VariantName: AllTraffic
+          ModelName: !GetAtt FoodClassifierModel.ModelName
+          ServerlessConfig: !If
+            - IsServerless
+            - MemorySizeInMB: !Ref ServerlessMemoryMB
+              MaxConcurrency: !Ref ServerlessMaxConcurrency
+            - !Ref AWS::NoValue
+          InstanceType: !If [IsServerless, !Ref AWS::NoValue, !Ref RealtimeInstanceType]
+          InitialInstanceCount: !If [IsServerless, !Ref AWS::NoValue, 1]
+          InitialVariantWeight: 1
+      Tags:
+        - Key: project
+          Value: nutriscan
+
+  ModelEndpoint:
+    Type: AWS::SageMaker::Endpoint
+    Condition: HasModel
+    Properties:
+      EndpointName: !Ref EndpointName
+      EndpointConfigName: !GetAtt FoodClassifierEndpointConfig.EndpointConfigName
+      Tags:
+        - Key: project
+          Value: nutriscan
 
 Outputs:
 
@@ -139,3 +327,8 @@ Outputs:
   ApiUrl:
     Description: NutriScan HTTP API URL
     Value: !Sub 'https://${NutriScanHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+
+  SageMakerEndpointName:
+    Condition: HasModel
+    Description: SageMaker endpoint called by the Analyze Lambda
+    Value: !GetAtt ModelEndpoint.EndpointName

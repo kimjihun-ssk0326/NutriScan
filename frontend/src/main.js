@@ -1,5 +1,6 @@
 import { login, logout, getUser, getIdToken } from './auth.js'
 import './style.css'
+import { FOOD_NAMES } from './food-names.js'
 
 // AWS API Gateway 주소
 const API_URL =
@@ -295,7 +296,7 @@ analyzeBtn.addEventListener('click', async () => {
 
     // ⑥ Analyze Lambda 호출
     statusText.textContent =
-      '사진 업로드 완료! 이미지를 검증하고 있습니다...'
+      '사진 업로드 완료! AI가 음식을 분석하고 있습니다... (첫 분석은 최대 30초 걸릴 수 있어요)'
 
     const analyzeResponse = await fetch(
       `${API_URL}/analyze`,
@@ -394,8 +395,18 @@ analyzeBtn.addEventListener('click', async () => {
         statusText.textContent =
           '🔎 음식을 정확하게 판별하지 못했습니다.'
 
+        // 후보만 안내하고 영양정보는 붙이지 않는다 (docs/ai-inference-contract.md 3절)
+        const candidates = (analyzeResult.model_result?.top_k ?? [])
+          .filter((item) => FOOD_NAMES[item.food_id])
+          .slice(0, 2)
+          .map((item) =>
+            `${FOOD_NAMES[item.food_id]} ${(item.confidence * 100).toFixed(0)}%`
+          )
+
         addResultMessage(
-          '음식이 선명하게 보이는 사진으로 다시 시도해 주세요.',
+          candidates.length
+            ? `가능성이 있는 음식: ${candidates.join(', ')}. 음식이 선명하게 보이는 사진으로 다시 시도해 주세요.`
+            : '음식이 선명하게 보이는 사진으로 다시 시도해 주세요.',
           isMock
         )
 
@@ -475,6 +486,27 @@ analyzeBtn.addEventListener('click', async () => {
         `영양값은 ${nutrition.basis} 기준이며 사진 속 실제 섭취량을 나타내지 않습니다.`
 
       resultBox.appendChild(caution)
+
+      // 영양정보 출처 표기 (K-FCDB)
+      const source = document.createElement('small')
+
+      source.style.display = 'block'
+      source.style.marginTop = '8px'
+
+      source.textContent =
+        '영양정보 출처: 식품영양성분 데이터베이스 (Korean Food Composition Database system, K-FCDB)'
+
+      resultBox.appendChild(source)
+
+      if (!isMock && analyzeResult.model_version) {
+        const version = document.createElement('small')
+
+        version.style.display = 'block'
+        version.style.color = '#6b7280'
+        version.textContent = `모델 버전: ${analyzeResult.model_version}`
+
+        resultBox.appendChild(version)
+      }
 
       document.querySelector('.upload-card').appendChild(resultBox)
 
