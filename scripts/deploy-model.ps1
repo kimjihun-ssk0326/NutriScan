@@ -190,6 +190,11 @@ if ($Resp.statusCode -eq 200 -and $Result.status -eq 'success') {
 } else {
     Fail ("예상과 다른 응답: " + $Resp.body)
 }
+if ($N.serving) {
+    Ok ("{0}: {1} kcal, 탄수화물 {2} g, 단백질 {3} g, 지방 {4} g" -f $N.serving.label, $N.serving.kcal, $N.serving.carbs_g, $N.serving.protein_g, $N.serving.fat_g)
+} else {
+    Note '1인분 값이 응답에 없습니다 (serving 없음).'
+}
 Write-Host "  request_id $($Result.request_id)  latency_ms $($Result.latency_ms)"
 if ($Result.record_saved) {
     # 시험용 가상 사용자의 기록이므로 바로 지운다 (사진은 위에서 지움)
