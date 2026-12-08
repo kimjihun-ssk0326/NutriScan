@@ -50,9 +50,9 @@
 
 | 지표 | 목표 | 결과 |
 |---|---|---|
-| 전처리 + 추론 p95 | ≤ 300ms | **43.9ms** ✓ |
-| 평균 / p50 / 최대 | — | 37.2 / 36.3 / 47.5ms |
-| 모델 로딩 (가중치 검증 포함) | 측정·보고 | 94.5ms (PyTorch import 제외) |
+| 전처리 + 추론 p95 | ≤ 300ms | **51.6ms** ✓ |
+| 평균 / p50 / 최대 | — | 37.6 / 35.9 / 64.0ms |
+| 모델 로딩 (가중치 검증 포함) | 측정·보고 | 107.1ms (PyTorch import 제외) |
 
 - 조건: Intel 64-bit CPU (Family 6 Model 183), **PyTorch 스레드 1개**, Python 3.13.5, torch 2.14.1+cpu, `inference.predict()` 경로, 휴대폰 사진 1장 (1600×1200 JPEG, 688KB), 100회 반복 (워밍업 5회 제외)
 - 결과 파일: `ml/evaluation/results/mnv3l-c1-20261204-d7b82b40/latency-cpu-1thread.json`
