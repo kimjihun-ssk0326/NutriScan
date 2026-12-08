@@ -1,6 +1,7 @@
 import { login, logout, getUser, getIdToken } from './auth.js'
 import './style.css'
 import { FOOD_NAMES } from './food-names.js'
+import { prepareImage, formatBytes, ImagePrepError } from './image-prep.js'
 
 // AWS API Gateway 주소
 const API_URL =
@@ -37,12 +38,12 @@ document.querySelector('#app').innerHTML = `
         <div class="upload-area" id="uploadArea">
           <div class="upload-icon">📷</div>
           <h2>음식 사진을 올려주세요</h2>
-          <p>JPG, PNG · 최대 2MB</p>
+          <p>JPG, PNG 등 · 최대 30MB (큰 사진은 자동으로 줄여서 올립니다)</p>
 
           <input
             type="file"
             id="imageInput"
-            accept="image/jpeg,image/png"
+            accept="image/*"
             hidden
           >
 
@@ -112,6 +113,7 @@ const loginBtn = document.querySelector('#loginBtn')
 let selectedFile = null
 let previewUrl = null
 let isUploading = false
+let prepareSeq = 0 // 사진을 연달아 고를 때 마지막 선택만 반영
 
 // 이전 분석 카드와 안내 메시지 제거
 function clearAnalysisResult() {
@@ -154,10 +156,13 @@ changeBtn.addEventListener('click', () => {
   }
 })
 
-imageInput.addEventListener('change', () => {
+imageInput.addEventListener('change', async () => {
   if (isUploading) return
 
   const file = imageInput.files[0]
+
+  // 같은 파일을 다시 선택할 수 있도록 초기화
+  imageInput.value = ''
 
   if (!file) return
 
@@ -168,27 +173,35 @@ imageInput.addEventListener('change', () => {
   selectedFile = null
   analyzeBtn.disabled = true
 
-  if (!['image/jpeg', 'image/png'].includes(file.type)) {
+  const seq = ++prepareSeq
+  statusText.textContent = '사진을 준비하고 있습니다...'
+
+  let prepared
+
+  try {
+    // 30MB 이하 사진을 받아서, 2MB가 넘으면 브라우저에서 JPEG로 줄인다.
+    prepared = await prepareImage(file)
+  } catch (error) {
+    if (seq !== prepareSeq) return
+
+    console.error('사진 준비 오류:', error)
     statusText.textContent =
-      '❌ JPG 또는 PNG 파일만 선택할 수 있습니다.'
-    imageInput.value = ''
+      error instanceof ImagePrepError
+        ? `❌ ${error.message}`
+        : '❌ 사진을 여는 중 오류가 발생했습니다. 다른 사진을 선택해 주세요.'
     return
   }
 
-  if (file.size === 0 || file.size > 2 * 1024 * 1024) {
-    statusText.textContent =
-      '❌ 파일 크기는 0바이트 초과, 2MB 이하여야 합니다.'
-    imageInput.value = ''
-    return
-  }
+  // 준비하는 동안 다른 사진을 골랐거나 업로드가 시작되었으면 무시
+  if (seq !== prepareSeq || isUploading) return
 
   // 이전 미리보기 URL 해제
   if (previewUrl) {
     URL.revokeObjectURL(previewUrl)
   }
 
-  selectedFile = file
-  previewUrl = URL.createObjectURL(file)
+  selectedFile = prepared.file
+  previewUrl = URL.createObjectURL(prepared.file)
 
   previewImage.src = previewUrl
 
@@ -197,10 +210,9 @@ imageInput.addEventListener('change', () => {
 
   analyzeBtn.disabled = false
 
-  statusText.textContent = '사진이 선택되었습니다.'
-
-  // 같은 파일을 다시 선택할 수 있도록 초기화
-  imageInput.value = ''
+  statusText.textContent = prepared.resized
+    ? `사진이 선택되었습니다. (${formatBytes(prepared.originalBytes)} → ${formatBytes(prepared.file.size)}로 줄여서 올립니다)`
+    : '사진이 선택되었습니다.'
 })
 
 // ================================
