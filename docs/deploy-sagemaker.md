@@ -2,7 +2,8 @@
 
 - 담당: 클라우드·백엔드 (김지훈) / 모델 전달 (이서현)
 - 작성일: 2026-12-08
-- 관련 문서: `docs/ai-inference-contract.md` (입출력 계약), `docs/ai-rejection-threshold.md` (τ=0.40)
+- 관련 문서: `docs/ai-inference-contract.md` (입출력 계약), `docs/ai-rejection-threshold.md` (τ 비교 방법)
+- 배포 대상 모델: `mnv3l-c1-20261204-d7b82b40` (run `v2-AB`, τ 0.35 validated)
 - 명령은 Windows PowerShell 기준, 저장소 루트(`C:\Users\kimji\Documents\NutriScan`)에서 실행
 
 ## 0. 지금 상태
@@ -12,8 +13,22 @@
 | 추론 코드 `ml/inference/inference.py` | 완료 (dev 병합, PR #3) |
 | Lambda ↔ 모델 계약 검증 `backend/tests/test_analyze.py` | 완료 (AWS 없이 실행) |
 | SAM 템플릿의 SageMaker Model·Endpoint·권한 | 완료 (`ModelDataUrl`을 넘길 때만 생성) |
-| **학습된 가중치 `model.tar.gz`** | **미전달 — 아래 1단계** |
+| 학습된 가중치 `model.tar.gz` | 전달됨 (2026-12-08, 아래 '모델 확인 결과') |
 | S3 업로드, 배포, 실제 사진 E2E | 미실행 |
+
+## 모델 확인 결과 — `mnv3l-c1-20261204-d7b82b40` (AWS 미사용, 2026-12-08)
+
+| 항목 | 결과 |
+|---|---|
+| `model.tar.gz` SHA-256 | `c3d938c026643634f28f99bd582bc33fee4fe4a46066ae3fe4c8201f7e069aac` (`.sha256` 파일과 일치) |
+| `model.pt` SHA-256 | `d7b82b40…a89ed` (`model-card.json`과 일치) |
+| `code/inference.py` | 저장소 `ml/inference/inference.py`와 동일 |
+| `classes-v1.json` | 저장소 `data/classes-v1.json`과 내용 동일 |
+| 검증셋 성능 (모델 카드) | Accuracy 90.56%, Macro F1 0.910, 시험셋 미평가 |
+| 기본 임계값 | 0.35 (`threshold_status: validated`) |
+| `ml/inference/test_inference.py` | 22개 모두 통과 (실제 모델 시험 4개 포함, 샘플 3장 예상값 일치) |
+| 사진 → `inference.py` → Analyze handler → 영양정보 | 비빔밥 사진 200 `success` 비빔밥 100g 142kcal (신뢰도 0.9037) · 비음식 사진 422 `NOT_FOOD` · 애매한 사진 422 `LOW_CONFIDENCE` |
+| CPU 추론 지연 (4코어, torch 2.15, 100회) | 모델 로딩 95ms, 전처리+추론 p50 17.6ms, p95 22.3ms — SageMaker 인스턴스에서 다시 잴 것 |
 
 `ModelDataUrl`이 비어 있으면 지금과 똑같이 배포된다 (SageMaker 자원 없음, `/analyze`는 `image_validated`).
 
@@ -22,7 +37,7 @@
 Colab `MyDrive/NutriScan/runs/baseline-v1-<날짜-시각>/` 폴더(`model.pt`, `summary.json`, `classes-v1.json`)를 `ml/models/`에 내려받은 뒤:
 
 ```powershell
-python ml/inference/package_model.py ml/models/baseline-v1-<날짜-시각> --threshold 0.40 --threshold-status provisional
+python ml/inference/package_model.py ml/models/<run 폴더> --threshold <검증한 τ> --threshold-status validated
 ```
 
 `ml/models/package/<model_version>/`에 생기는 세 파일을 김지훈에게 전달한다 (git에 올리지 않음).
@@ -36,7 +51,7 @@ python ml/inference/package_model.py ml/models/baseline-v1-<날짜-시각> --thr
 Python에 `torch`, `torchvision`, `Pillow`, `boto3`가 있어야 한다.
 
 ```powershell
-$v = "<model_version>"                        # 예: mnv3l-c1-20261201-fa143d48
+$v = "mnv3l-c1-20261204-d7b82b40"
 $pkg = "ml\models\package\$v"
 New-Item -ItemType Directory -Force "$pkg\extracted" | Out-Null
 tar -xzf "$pkg\model.tar.gz" -C "$pkg\extracted"
@@ -111,12 +126,12 @@ aws sagemaker describe-endpoint --endpoint-name nutriscan-food-classifier --regi
 
 ```powershell
 aws sagemaker-runtime invoke-endpoint --endpoint-name nutriscan-food-classifier --region ap-northeast-2 `
-  --content-type image/jpeg --accept application/json --custom-attributes "threshold=0.40" `
+  --content-type image/jpeg --accept application/json --custom-attributes "threshold=0.35" `
   --body fileb://C:\경로\비빔밥.jpg out.json
 Get-Content out.json
 ```
 
-`threshold`가 `0.4`로 돌아와야 한다 (`CustomAttributes` 전달 확인). 첫 호출은 콜드 스타트라 느리다. 2단계 로컬 결과와 `food_id`·`confidence`가 같은지 대조한다.
+`threshold`가 `0.35`로 돌아와야 한다 (`CustomAttributes` 전달 확인). 첫 호출은 콜드 스타트라 느리다. 2단계 로컬 결과와 `food_id`·`confidence`가 같은지 대조한다.
 
 ## 7. 실제 사진 E2E
 

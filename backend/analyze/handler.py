@@ -56,9 +56,10 @@ ALLOWED_TYPES = {
 
 EXPECTED_CLASSES_VERSION = "v1"
 
-# 검증셋 비교로 정한 임시 기본값 (docs/ai-rejection-threshold.md)
+# 배포 모델 model-card.json의 default_threshold
+# (mnv3l-c1-20261204-d7b82b40: 0.35, threshold_status validated)
 # 실제 값은 SAM 파라미터 ModelThreshold → MODEL_THRESHOLD 환경변수로 받는다.
-DEFAULT_THRESHOLD = Decimal("0.40")
+DEFAULT_THRESHOLD = Decimal("0.35")
 
 
 # =========================================================

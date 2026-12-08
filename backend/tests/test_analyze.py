@@ -34,7 +34,7 @@ ANALYZE = REPO / "backend" / "analyze"
 os.environ.setdefault("AWS_DEFAULT_REGION", "ap-northeast-2")
 os.environ["UPLOAD_BUCKET"] = "test-bucket"
 os.environ["FOOD_TABLE_NAME"] = "NutriScan-FoodNutrition"
-os.environ["MODEL_THRESHOLD"] = "0.40"
+os.environ["MODEL_THRESHOLD"] = "0.35"
 
 sys.path.insert(0, str(ANALYZE))
 import handler  # noqa: E402
@@ -103,8 +103,8 @@ def model_result(**overrides):
             {"food_id": "kimchi_fried_rice", "confidence": 0.0281},
             {"food_id": "bulgogi", "confidence": 0.0107},
         ],
-        "threshold": 0.4,
-        "model_version": "mnv3l-c1-20261201-fa143d48",
+        "threshold": 0.35,
+        "model_version": "mnv3l-c1-20261204-d7b82b40",
         "classes_version": "v1",
         "inference_ms": 48.3,
     }
@@ -155,7 +155,7 @@ class HandlerMappingTest(HandlerTestBase):
         call = sm.calls[0]
         self.assertEqual(call["ContentType"], "image/jpeg")
         self.assertEqual(call["Accept"], "application/json")
-        self.assertEqual(call["CustomAttributes"], "threshold=0.40")
+        self.assertEqual(call["CustomAttributes"], "threshold=0.35")
 
     def test_every_food_class_has_nutrition(self):
         # Each accepted food_id must resolve in FoodNutrition, or users get a 502.

@@ -67,11 +67,11 @@ Parameters:
 
   ModelThreshold:
     Type: String
-    Default: '0.40'
+    Default: '0.35'
     AllowedPattern: '^0\.(3[0-9]?|[4-8][0-9]?|9[0-5]?)$'
     Description: >-
-      Rejection threshold tau (0.30-0.95). 0.40 is the provisional value
-      chosen on the validation split (docs/ai-rejection-threshold.md).
+      Rejection threshold tau (0.30-0.95). Use default_threshold from the
+      deployed model's model-card.json (mnv3l-c1-20261204-d7b82b40: 0.35, validated).
 
 Conditions:
   HasModel: !Not [!Equals [!Ref ModelDataUrl, '']]
