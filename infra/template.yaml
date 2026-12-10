@@ -11,6 +11,85 @@ Parameters:
     Type: String
     Default: NutriScan-FoodNutrition
 
+  RecordsTableName:
+    Type: String
+    Default: NutriScan-AnalysisRecords
+    Description: User analysis records ("내가 먹은 음식"), created by this stack
+
+  # ---------------------------------------------------------
+  # AI 모델 (SageMaker)
+  # ModelDataUrl이 비어 있으면 SageMaker 자원을 만들지 않고
+  # Analyze Lambda는 기존처럼 image_validated만 반환한다.
+  # ---------------------------------------------------------
+
+  ModelDataUrl:
+    Type: String
+    Default: ''
+    Description: >-
+      s3://<UploadBucketName>/models/<model_version>/model.tar.gz
+      (empty = do not create the SageMaker endpoint)
+
+  ModelVersion:
+    Type: String
+    Default: ''
+    Description: model_version from model-card.json (tag only, for tracing)
+
+  InferenceImageUri:
+    Type: String
+    Default: 763104351884.dkr.ecr.ap-northeast-2.amazonaws.com/pytorch-inference:2.6.0-cpu-py312-ubuntu22.04-sagemaker
+    Description: AWS Deep Learning Container for PyTorch CPU inference
+
+  EndpointName:
+    Type: String
+    Default: nutriscan-food-classifier
+    AllowedPattern: '^[a-z0-9](-*[a-z0-9])*$'
+    Description: lowercase, so the IAM resource ARN matches the endpoint ARN
+
+  EndpointType:
+    Type: String
+    Default: serverless
+    AllowedValues:
+      - serverless
+      - realtime
+    Description: >-
+      serverless = no cost while idle, slow first request (cold start).
+      realtime = always on, billed per instance hour (use for demo day only).
+
+  ServerlessMemoryMB:
+    Type: Number
+    Default: 3072
+    AllowedValues: [1024, 2048, 3072, 4096, 5120, 6144]
+
+  ServerlessMaxConcurrency:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 5
+
+  RealtimeInstanceType:
+    Type: String
+    Default: ml.m5.large
+
+  ModelThreshold:
+    Type: String
+    Default: '0.35'
+    AllowedPattern: '^0\.(3[0-9]?|[4-8][0-9]?|9[0-5]?)$'
+    Description: >-
+      Rejection threshold tau (0.30-0.95). Use default_threshold from the
+      deployed model's model-card.json (mnv3l-c1-20261204-d7b82b40: 0.35, validated).
+
+  AlarmEmail:
+    Type: String
+    Default: ''
+    Description: >-
+      Email that receives CloudWatch alarm notices (empty = no email; the
+      alarms still show on the dashboard). AWS sends a confirmation mail first.
+
+Conditions:
+  HasModel: !Not [!Equals [!Ref ModelDataUrl, '']]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+  IsServerless: !Equals [!Ref EndpointType, serverless]
+
 Resources:
 
   NutriScanHttpApi:
@@ -22,11 +101,17 @@ Resources:
         AllowOrigins:
           - http://localhost:5173
           - http://localhost:3000
+          # Android app (Capacitor WebView origin)
+          - https://localhost
+          # Web app served by CloudFront
+          - !Sub 'https://${WebDistribution.DomainName}'
         AllowHeaders:
           - Authorization
           - Content-Type
         AllowMethods:
+          - GET
           - POST
+          - DELETE
           - OPTIONS
         MaxAge: 300
 
@@ -39,6 +124,36 @@ Resources:
               issuer: https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_vStEF0NtL
               audience:
                 - 617v87mkqneelr9hs34d8oht7e
+
+  # =========================================================
+  # 사용자 분석 기록 ("내가 먹은 음식")
+  # PK user_id (Cognito sub) / SK record_id (<epoch ms>-<hex>, 시간순)
+  # 스택을 지워도 사용자 데이터가 함께 지워지지 않도록 Retain.
+  # 정리할 때는 docs/records.md의 삭제 절차를 따른다.
+  # =========================================================
+
+  RecordsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref RecordsTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: record_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: record_id
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: project
+          Value: nutriscan
 
   PresignFunction:
     Type: AWS::Serverless::Function
@@ -82,14 +197,18 @@ Resources:
       Runtime: python3.13
       Architectures:
         - arm64
-      Timeout: 15
+      # HTTP API는 최대 30초에서 응답을 끊는다.
+      # SageMaker 호출 제한(handler.py)이 이보다 짧아야 504를 직접 돌려줄 수 있다.
+      Timeout: 29
       MemorySize: 256
 
       Environment:
         Variables:
           UPLOAD_BUCKET: !Ref UploadBucketName
           FOOD_TABLE_NAME: !Ref FoodTableName
-          MODEL_THRESHOLD: '0.60'
+          RECORDS_TABLE_NAME: !Ref RecordsTable
+          MODEL_THRESHOLD: !Ref ModelThreshold
+          SAGEMAKER_ENDPOINT_NAME: !If [HasModel, !GetAtt ModelEndpoint.EndpointName, '']
 
       Policies:
         - Version: '2012-10-17'
@@ -117,6 +236,21 @@ Resources:
                 - dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FoodTableName}'
 
+            - Sid: WriteAnalysisRecords
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt RecordsTable.Arn
+
+            - !If
+              - HasModel
+              - Sid: InvokeFoodClassifier
+                Effect: Allow
+                Action:
+                  - sagemaker:InvokeEndpoint
+                Resource: !Sub 'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/${EndpointName}'
+              - !Ref AWS::NoValue
+
       Events:
         AnalyzeApi:
           Type: HttpApi
@@ -125,6 +259,483 @@ Resources:
             Path: /analyze
             Method: POST
             PayloadFormatVersion: '2.0'
+
+  RecordsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: NutriScan-Records
+      CodeUri: ../backend/records/
+      Handler: handler.lambda_handler
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Timeout: 10
+      MemorySize: 128
+
+      Environment:
+        Variables:
+          RECORDS_TABLE_NAME: !Ref RecordsTable
+          UPLOAD_BUCKET: !Ref UploadBucketName
+
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadDeleteOwnRecords
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:DeleteItem
+              Resource: !GetAtt RecordsTable.Arn
+
+            # 기록을 지울 때 그 기록의 사진도 지운다 (코드에서 본인 경로인지 다시 확인)
+            - Sid: DeleteRecordImage
+              Effect: Allow
+              Action:
+                - s3:DeleteObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
+
+            # 기록 목록에 15분짜리 사진 보기 링크를 붙인다 (코드에서 본인 경로만)
+            - Sid: ViewRecordImage
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
+
+      Events:
+        ListRecords:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NutriScanHttpApi
+            Path: /records
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        DeleteRecord:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref NutriScanHttpApi
+            Path: /records/{record_id}
+            Method: DELETE
+            PayloadFormatVersion: '2.0'
+
+  # =========================================================
+  # SageMaker (ModelDataUrl을 넘겼을 때만 생성)
+  # =========================================================
+
+  SageMakerExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: HasModel
+    Properties:
+      # 배포 정책(infra/iam/deployer-policy.json)이 nutriscan-* 역할만 허용한다.
+      RoleName: nutriscan-sagemaker-execution-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sagemaker.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: nutriscan-sagemaker-model-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadModelArtifact
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/models/*'
+
+              - Sid: PullInferenceImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:763104351884:repository/pytorch-inference'
+
+              - Sid: EcrLogin
+                Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+
+              - Sid: WriteEndpointLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/Endpoints/*'
+
+              - Sid: EndpointMetrics
+                Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringLike:
+                    cloudwatch:namespace: /aws/sagemaker/Endpoints
+
+  # 이름을 지정하지 않는다: 모델 파일이 바뀌면 CloudFormation이
+  # 새 Model·EndpointConfig를 만들고 같은 Endpoint를 새 설정으로 교체한다.
+  FoodClassifierModel:
+    Type: AWS::SageMaker::Model
+    Condition: HasModel
+    Properties:
+      ExecutionRoleArn: !GetAtt SageMakerExecutionRole.Arn
+      PrimaryContainer:
+        Image: !Ref InferenceImageUri
+        ModelDataUrl: !Ref ModelDataUrl
+        Environment:
+          SAGEMAKER_PROGRAM: inference.py
+          SAGEMAKER_SUBMIT_DIRECTORY: /opt/ml/model/code
+          SAGEMAKER_CONTAINER_LOG_LEVEL: '20'
+          SAGEMAKER_REGION: !Ref AWS::Region
+      Tags:
+        - Key: project
+          Value: nutriscan
+        - Key: model_version
+          Value: !Ref ModelVersion
+
+  FoodClassifierEndpointConfig:
+    Type: AWS::SageMaker::EndpointConfig
+    Condition: HasModel
+    Properties:
+      ProductionVariants:
+        - VariantName: AllTraffic
+          ModelName: !GetAtt FoodClassifierModel.ModelName
+          ServerlessConfig: !If
+            - IsServerless
+            - MemorySizeInMB: !Ref ServerlessMemoryMB
+              MaxConcurrency: !Ref ServerlessMaxConcurrency
+            - !Ref AWS::NoValue
+          InstanceType: !If [IsServerless, !Ref AWS::NoValue, !Ref RealtimeInstanceType]
+          InitialInstanceCount: !If [IsServerless, !Ref AWS::NoValue, 1]
+          InitialVariantWeight: 1
+      Tags:
+        - Key: project
+          Value: nutriscan
+
+  ModelEndpoint:
+    Type: AWS::SageMaker::Endpoint
+    Condition: HasModel
+    Properties:
+      EndpointName: !Ref EndpointName
+      EndpointConfigName: !GetAtt FoodClassifierEndpointConfig.EndpointConfigName
+      Tags:
+        - Key: project
+          Value: nutriscan
+
+  # =========================================================
+  # Web hosting: private S3 bucket behind CloudFront (HTTPS)
+  # =========================================================
+
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      Tags:
+        - Key: project
+          Value: nutriscan
+
+  # Only this CloudFront distribution may read the bucket (no public access)
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${WebBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}'
+
+  WebOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-web'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # Browser security headers. connect-src lists every host the page talks to:
+  # the API, Cognito login, and the S3 upload bucket (presigned POST).
+  WebSecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${AWS::StackName}-web-security'
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: true
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self';
+              script-src 'self';
+              style-src 'self' 'unsafe-inline';
+              img-src 'self' blob: data:
+              https://${UploadBucketName}.s3.${AWS::Region}.amazonaws.com;
+              connect-src 'self'
+              https://*.execute-api.${AWS::Region}.amazonaws.com
+              https://cognito-idp.${AWS::Region}.amazonaws.com
+              https://${UploadBucketName}.s3.${AWS::Region}.amazonaws.com
+              https://${UploadBucketName}.s3.amazonaws.com;
+              frame-ancestors 'none';
+              base-uri 'self';
+              form-action 'self';
+              object-src 'none'
+
+  WebDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: NutriScan web
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200   # includes Korea / Asia edges
+        Origins:
+          - Id: web-s3
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt WebOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: web-s3
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # AWS managed "CachingOptimized"; index.html is uploaded with no-cache
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref WebSecurityHeaders
+      Tags:
+        - Key: project
+          Value: nutriscan
+
+  # =========================================================
+  # Monitoring: one dashboard + alarms
+  # Analyze metrics come from the EMF log lines (namespace NutriScan).
+  # =========================================================
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlarmEmail
+    Properties:
+      TopicName: NutriScan-Alarms
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
+
+  # 5xx-type failures and client errors of /analyze (ErrorCount = 4xx except
+  # rejections + 5xx). Three in five minutes is more than a typo.
+  AnalyzeErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: NutriScan-Analyze-Errors
+      AlarmDescription: /analyze returned 3 or more errors in 5 minutes
+      Namespace: NutriScan
+      MetricName: ErrorCount
+      Dimensions:
+        - Name: Service
+          Value: Analyze
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+      OKActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  # The API cuts requests at 30 s; p95 above 20 s means users are close to it.
+  AnalyzeLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: NutriScan-Analyze-Slow
+      AlarmDescription: /analyze p95 latency above 20 s for 5 minutes
+      Namespace: NutriScan
+      MetricName: LatencyMs
+      Dimensions:
+        - Name: Service
+          Value: Analyze
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 20000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+      OKActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  # Crashes or timeouts in any of the three Lambdas
+  LambdaErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: NutriScan-Lambda-Errors
+      AlarmDescription: A NutriScan Lambda crashed or timed out
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+      OKActions: !If [HasAlarmEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+      Metrics:
+        - Id: total
+          Expression: presign + analyze + records
+          Label: Lambda errors
+          ReturnData: true
+        - Id: presign
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Errors
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref PresignFunction
+            Period: 300
+            Stat: Sum
+        - Id: analyze
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Errors
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref AnalyzeFunction
+            Period: 300
+            Stat: Sum
+        - Id: records
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Errors
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref RecordsFunction
+            Period: 300
+            Stat: Sum
+
+  OpsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: NutriScan
+      DashboardBody: !Sub
+        - |
+          {
+            "start": "-PT3H",
+            "periodOverride": "inherit",
+            "widgets": [
+              {"type": "text", "x": 0, "y": 0, "width": 24, "height": 2,
+               "properties": {"markdown": "## NutriScan 운영 대시보드\n음식 사진 분석 API (/analyze) · 모델 ${ModelVersion} · 거절 임계값 ${ModelThreshold}"}},
+
+              {"type": "alarm", "x": 0, "y": 2, "width": 24, "height": 2,
+               "properties": {"title": "알람 상태",
+                 "alarms": ["${AnalyzeErrorAlarm.Arn}", "${AnalyzeLatencyAlarm.Arn}", "${LambdaErrorAlarm.Arn}"]}},
+
+              {"type": "metric", "x": 0, "y": 4, "width": 12, "height": 6,
+               "properties": {"title": "분석 결과 (5분 합계)", "view": "timeSeries", "stacked": true,
+                 "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                 "metrics": [
+                   ["NutriScan", "SuccessCount", "Service", "Analyze", {"label": "성공", "color": "#2ca02c"}],
+                   [".", "RejectedCount", ".", ".", {"label": "거절 (음식 아님·확신 낮음)", "color": "#ff7f0e"}],
+                   [".", "ErrorCount", ".", ".", {"label": "오류", "color": "#d62728"}]
+                 ]}},
+
+              {"type": "metric", "x": 12, "y": 4, "width": 12, "height": 6,
+               "properties": {"title": "분석 응답 시간 (ms)", "view": "timeSeries",
+                 "region": "${AWS::Region}", "period": 300,
+                 "metrics": [
+                   ["NutriScan", "LatencyMs", "Service", "Analyze", {"stat": "p50", "label": "p50"}],
+                   ["...", {"stat": "p95", "label": "p95"}],
+                   ["...", {"stat": "Maximum", "label": "최대"}]
+                 ],
+                 "annotations": {"horizontal": [{"label": "알람 20초", "value": 20000}]}}},
+
+              {"type": "metric", "x": 0, "y": 10, "width": 8, "height": 6,
+               "properties": {"title": "SageMaker 모델 호출", "view": "timeSeries",
+                 "region": "${AWS::Region}", "period": 300,
+                 "metrics": [
+                   ["AWS/SageMaker", "Invocations", "EndpointName", "${EndpointName}", "VariantName", "AllTraffic", {"stat": "Sum", "label": "호출 수"}],
+                   [".", "Invocation5XXErrors", ".", ".", ".", ".", {"stat": "Sum", "label": "5XX 오류"}]
+                 ]}},
+
+              {"type": "metric", "x": 8, "y": 10, "width": 8, "height": 6,
+               "properties": {"title": "SageMaker 지연 (µs)", "view": "timeSeries",
+                 "region": "${AWS::Region}", "period": 300,
+                 "metrics": [
+                   ["AWS/SageMaker", "ModelLatency", "EndpointName", "${EndpointName}", "VariantName", "AllTraffic", {"stat": "Average", "label": "모델 추론"}],
+                   [".", "ModelSetupTime", ".", ".", ".", ".", {"stat": "Maximum", "label": "콜드 스타트 준비"}]
+                 ]}},
+
+              {"type": "metric", "x": 16, "y": 10, "width": 8, "height": 6,
+               "properties": {"title": "API 요청 (HTTP API)", "view": "timeSeries",
+                 "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                 "metrics": [
+                   ["AWS/ApiGateway", "Count", "ApiId", "${NutriScanHttpApi}", {"label": "전체 요청"}],
+                   [".", "4xx", ".", ".", {"label": "4xx"}],
+                   [".", "5xx", ".", ".", {"label": "5xx"}]
+                 ]}},
+
+              {"type": "metric", "x": 0, "y": 16, "width": 12, "height": 6,
+               "properties": {"title": "Lambda 호출과 오류", "view": "timeSeries",
+                 "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                 "metrics": [
+                   ["AWS/Lambda", "Invocations", "FunctionName", "${PresignFunction}", {"label": "Presign 호출"}],
+                   ["...", "${AnalyzeFunction}", {"label": "Analyze 호출"}],
+                   ["...", "${RecordsFunction}", {"label": "Records 호출"}],
+                   [".", "Errors", ".", "${PresignFunction}", {"label": "Presign 오류"}],
+                   ["...", "${AnalyzeFunction}", {"label": "Analyze 오류"}],
+                   ["...", "${RecordsFunction}", {"label": "Records 오류"}]
+                 ]}},
+
+              {"type": "metric", "x": 12, "y": 16, "width": 12, "height": 6,
+               "properties": {"title": "기록 저장소 (DynamoDB)", "view": "timeSeries",
+                 "region": "${AWS::Region}", "period": 300, "stat": "Sum",
+                 "metrics": [
+                   ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", "${RecordsTable}", {"label": "쓰기 (기록 저장·삭제)"}],
+                   [".", "ConsumedReadCapacityUnits", ".", ".", {"label": "읽기 (기록 조회)"}]
+                 ]}},
+
+              {"type": "log", "x": 0, "y": 22, "width": 24, "height": 8,
+               "properties": {"title": "최근 분석 요청 20건", "region": "${AWS::Region}", "view": "table",
+                 "query": "SOURCE '/aws/lambda/${AnalyzeFunction}' | fields @timestamp, request_id, http_status, outcome, food_id, confidence, latency_ms, error_type, model_version | filter event = 'analysis' | sort @timestamp desc | limit 20"}}
+            ]
+          }
+        - {}
 
 Outputs:
 
@@ -136,6 +747,35 @@ Outputs:
     Description: Analyze Lambda function name
     Value: !Ref AnalyzeFunction
 
+  RecordsFunctionName:
+    Description: Records Lambda function name
+    Value: !Ref RecordsFunction
+
+  RecordsTableName:
+    Description: DynamoDB table holding user analysis records
+    Value: !Ref RecordsTable
+
   ApiUrl:
     Description: NutriScan HTTP API URL
     Value: !Sub 'https://${NutriScanHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+
+  WebUrl:
+    Description: NutriScan web app (CloudFront, HTTPS)
+    Value: !Sub 'https://${WebDistribution.DomainName}'
+
+  WebBucketName:
+    Description: Private bucket holding the built web app (frontend/dist)
+    Value: !Ref WebBucket
+
+  WebDistributionId:
+    Description: CloudFront distribution id (for cache invalidation)
+    Value: !Ref WebDistribution
+
+  DashboardUrl:
+    Description: CloudWatch dashboard
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/NutriScan'
+
+  SageMakerEndpointName:
+    Condition: HasModel
+    Description: SageMaker endpoint called by the Analyze Lambda
+    Value: !GetAtt ModelEndpoint.EndpointName

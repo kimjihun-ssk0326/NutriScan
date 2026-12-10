@@ -5,7 +5,8 @@
       "AllowedMethods": ["POST"],
       "AllowedOrigins": [
         "http://localhost:5173",
-        "http://localhost:3000"
+        "http://localhost:3000",
+        "https://localhost"
       ],
       "ExposeHeaders": ["ETag"],
       "MaxAgeSeconds": 3000

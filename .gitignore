@@ -235,6 +235,8 @@ __marimo__/
 *.pt
 *.onnx
 *.tar.gz
+# Downloaded training runs and built packages (summary/png/json too)
+ml/models/
 
 # Datasets (AI Hub raw images: large, no redistribution)
 ml/data/
