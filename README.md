@@ -190,8 +190,8 @@ NutriScan/
 
 | 팀원 | 담당 영역 | 주요 업무 |
 |---|---|---|
-| 김지훈 | AI & Data | 데이터셋 구축, MobileNetV3 학습·평가, 영양정보 데이터 구축 |
-| 이서현 | Cloud & Backend | AWS 아키텍처, Lambda API, S3·DynamoDB 연동, 배포 및 운영 |
+| 김지훈 | Cloud & Backend & App | SAM 인프라(API Gateway, Lambda 3개, DynamoDB, SageMaker Serverless), Cognito 로그인·회원가입, 업로드 서명과 사진 소유권 검사, 분석·기록 API, 웹(CloudFront)과 Android 앱, CloudWatch 대시보드·알람, 배포 스크립트, 영양 데이터(당류·나트륨) |
+| 이서현 | AI & Data | AI Hub 음식 20종 + 음식 아님 데이터 정제·분할, MobileNetV3 전이학습·튜닝, 거부 임계값 τ 0.35 결정, 시험셋·직접 촬영 평가와 추론 지연 측정, 추론 코드·모델 패키지, 음식–영양정보 매핑 |
 | 공동 | Frontend & Integration | 웹 UI, 통합 테스트, GitHub 관리, 문서화 |
 
 ---
