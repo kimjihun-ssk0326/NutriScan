@@ -13,6 +13,9 @@ const API_URL =
 // 1. NutriScan 화면 구성
 // ================================
 
+const ICON_CAMERA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.1l1.4-2h6l1.4 2h2.1A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg>'
+const ICON_IMAGE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L15 13l4 4"/></svg>'
+
 document.querySelector('#app').innerHTML = `
   <div class="app">
     <header class="header">
@@ -20,99 +23,53 @@ document.querySelector('#app').innerHTML = `
         <img src="${logoUrl}" alt="" class="logo-icon">
         <span class="logo-text">Nutri<span>Scan</span></span>
       </div>
-      <button class="login-btn" id="loginBtn">로그인</button>
+      <button class="login-btn" id="loginBtn" type="button">로그인</button>
     </header>
 
     <main class="main">
-      <div class="badge">AI FOOD ANALYSIS</div>
+      <section class="intro" id="introCard">
+        <h1>먹은 음식을 사진으로 기록해요</h1>
+        <p>사진 한 장이면 메뉴를 알아보고 1인분 칼로리와 탄수화물·단백질·지방을 계산해 줘요.</p>
+        <button class="primary-btn" id="introLoginBtn" type="button">로그인하고 시작하기</button>
+      </section>
 
-      <h1>
-        사진 한 장으로<br>
-        <span>음식 영양정보 확인</span>
-      </h1>
+      <section class="today" id="todayCard" hidden></section>
 
-      <p class="subtitle">
-        음식 사진을 업로드하면 AI가 음식 종류를 분석하고<br>
-        칼로리와 영양성분을 알려드립니다.
-      </p>
+      <section class="card upload-card">
+        <div class="card-head">
+          <h2>사진으로 분석</h2>
+          <span class="card-note">JPG·PNG, 30MB까지</span>
+        </div>
 
-      <section class="upload-card">
         <div class="upload-area" id="uploadArea">
-          <div class="upload-icon">📷</div>
-          <h2>음식 사진을 올려주세요</h2>
-          <p>JPG, PNG 등 · 최대 30MB (큰 사진은 자동으로 줄여서 올립니다)</p>
-
-          <input
-            type="file"
-            id="imageInput"
-            accept="image/*"
-            hidden
-          >
-
+          <input type="file" id="imageInput" accept="image/*" hidden>
           <!-- capture: 휴대폰(웹·안드로이드 앱)에서 카메라를 바로 연다 -->
-          <input
-            type="file"
-            id="cameraInput"
-            accept="image/*"
-            capture="environment"
-            hidden
-          >
+          <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
 
           <div class="pick-buttons">
-            <button class="select-btn" id="cameraBtn">
-              카메라로 찍기
-            </button>
-            <button class="select-btn secondary" id="selectBtn">
-              앨범에서 선택
-            </button>
+            <button class="pick-btn primary" id="cameraBtn" type="button">${ICON_CAMERA}<span>카메라로 찍기</span></button>
+            <button class="pick-btn" id="selectBtn" type="button">${ICON_IMAGE}<span>앨범에서 선택</span></button>
           </div>
         </div>
 
         <div class="preview-area" id="previewArea" hidden>
-          <img id="previewImage" alt="음식 사진 미리보기">
-
-          <div class="pick-buttons">
-            <button class="change-btn" id="recaptureBtn">
-              다시 찍기
-            </button>
-            <button class="change-btn" id="changeBtn">
-              다른 사진 선택
-            </button>
+          <img id="previewImage" alt="고른 음식 사진">
+          <div class="preview-actions">
+            <button class="text-btn" id="recaptureBtn" type="button">다시 찍기</button>
+            <button class="text-btn" id="changeBtn" type="button">다른 사진</button>
           </div>
         </div>
 
-        <button class="analyze-btn" id="analyzeBtn" disabled>
-          사진 업로드 및 분석하기
-        </button>
+        <button class="primary-btn analyze-btn" id="analyzeBtn" type="button" disabled>분석하기</button>
 
         <p class="status" id="statusText" role="status"></p>
       </section>
 
-      <section class="records-card" id="recordsCard" hidden></section>
-
-      <section class="features">
-        <div class="feature">
-          <span>📸</span>
-          <h3>간편한 사진 업로드</h3>
-          <p>음식 사진 한 장으로 시작</p>
-        </div>
-
-        <div class="feature">
-          <span>🤖</span>
-          <h3>AI 음식 인식</h3>
-          <p>MobileNetV3 기반 분석</p>
-        </div>
-
-        <div class="feature">
-          <span>🥗</span>
-          <h3>영양정보 제공</h3>
-          <p>칼로리와 주요 영양성분 확인</p>
-        </div>
-      </section>
+      <section class="card records-card" id="recordsCard" hidden></section>
     </main>
 
     <footer class="footer">
-      © 2026 NutriScan · AI Food Nutrition Analysis
+      영양정보 출처: 식품의약품안전처 식품영양성분 데이터베이스
     </footer>
   </div>
 `
@@ -138,10 +95,18 @@ const loginBtn = document.querySelector('#loginBtn')
 
 // "내가 먹은 음식" 기록 (로그인했을 때만 보임)
 const recordsCard = document.querySelector('#recordsCard')
-const recordsView = initRecords(recordsCard, { apiUrl: API_URL, getIdToken })
+const todayCard = document.querySelector('#todayCard')
+const introCard = document.querySelector('#introCard')
+const recordsView = initRecords(recordsCard, {
+  apiUrl: API_URL,
+  getIdToken,
+  summaryContainer: todayCard
+})
 
 function showRecords(signedIn) {
   recordsCard.hidden = !signedIn
+  todayCard.hidden = !signedIn
+  introCard.hidden = signedIn
 
   if (signedIn) {
     recordsView.refresh()
@@ -165,9 +130,6 @@ function clearAnalysisResult() {
 function addResultMessage(message, isDemo = false) {
   const box = document.createElement('div')
   box.className = 'analysis-detail'
-
-  box.style.cssText =
-    'margin-top:16px;padding:16px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fff;'
 
   const p = document.createElement('p')
   p.textContent = message
@@ -241,8 +203,8 @@ async function handlePickedFile(input) {
     console.error('사진 준비 오류:', error)
     statusText.textContent =
       error instanceof ImagePrepError
-        ? `❌ ${error.message}`
-        : '❌ 사진을 여는 중 오류가 발생했습니다. 다른 사진을 선택해 주세요.'
+        ? error.message
+        : '사진을 열지 못했어요. 다른 사진을 골라 주세요.'
     return
   }
 
@@ -265,11 +227,11 @@ async function handlePickedFile(input) {
   analyzeBtn.disabled = false
 
   if (!prepared.resized) {
-    statusText.textContent = '사진이 선택되었습니다.'
+    statusText.textContent = ''
   } else if (prepared.originalBytes > SERVER_LIMIT_BYTES) {
-    statusText.textContent = `사진이 선택되었습니다. (${formatBytes(prepared.originalBytes)} → ${formatBytes(prepared.file.size)}로 줄여서 올립니다)`
+    statusText.textContent = `${formatBytes(prepared.originalBytes)} → ${formatBytes(prepared.file.size)}로 줄여서 올려요.`
   } else {
-    statusText.textContent = '사진이 선택되었습니다. (JPG로 변환해서 올립니다)'
+    statusText.textContent = 'JPG로 바꿔서 올려요.'
   }
 }
 
@@ -296,13 +258,13 @@ analyzeBtn.addEventListener('click', async () => {
 
     if (!token) {
       statusText.textContent =
-        '❌ 먼저 로그인해 주세요.'
+        '먼저 로그인해 주세요.'
       return
     }
 
     // ② API Gateway에 Presigned POST 요청
     statusText.textContent =
-      'AWS에서 이미지 업로드 주소를 발급받는 중...'
+      '사진을 올리는 중...'
 
     const presignResponse = await fetch(
       `${API_URL}/uploads/presign`,
@@ -346,7 +308,7 @@ analyzeBtn.addEventListener('click', async () => {
 
     // ④ AWS S3에 직접 업로드
     statusText.textContent =
-      'AWS S3에 음식 사진을 업로드하는 중...'
+      '사진을 올리는 중...'
 
     const uploadResponse = await fetch(
       presign.upload_url,
@@ -367,7 +329,7 @@ analyzeBtn.addEventListener('click', async () => {
 
     // ⑥ Analyze Lambda 호출
     statusText.textContent =
-      '사진 업로드 완료! AI가 음식을 분석하고 있습니다... (첫 분석은 최대 30초 걸릴 수 있어요)'
+      '음식을 알아보는 중이에요. 첫 분석은 30초까지 걸릴 수 있어요.'
 
     const analyzeResponse = await fetch(
       `${API_URL}/analyze`,
@@ -462,7 +424,7 @@ analyzeBtn.addEventListener('click', async () => {
 
       if (errorType === 'NOT_FOOD') {
         statusText.textContent =
-          '🍽️ 음식이 아닌 사진으로 판단됐습니다.'
+          '음식이 아닌 사진으로 판단했어요.'
 
         addResultMessage(
           '음식이 나온 사진을 선택한 뒤 다시 시도해 주세요.',
@@ -471,7 +433,7 @@ analyzeBtn.addEventListener('click', async () => {
 
       } else if (errorType === 'LOW_CONFIDENCE') {
         statusText.textContent =
-          '🔎 음식을 정확하게 판별하지 못했습니다.'
+          '어떤 음식인지 확실하지 않아요.'
 
         // 후보만 안내하고 영양정보는 붙이지 않는다 (docs/ai-inference-contract.md 3절)
         const candidates = (analyzeResult.model_result?.top_k ?? [])
@@ -489,7 +451,7 @@ analyzeBtn.addEventListener('click', async () => {
         )
 
       } else {
-        statusText.textContent = `❌ ${errorMessage}`
+        statusText.textContent = errorMessage
       }
 
       // 거부 결과도 기록에 남는다 (합계에는 포함되지 않음)
@@ -506,7 +468,7 @@ analyzeBtn.addEventListener('click', async () => {
 
     if (analyzeResult.status === 'image_validated') {
       statusText.textContent =
-        '✅ 이미지 검증 완료! AI 모델 연결을 준비 중입니다.'
+        '이미지 검증 완료. AI 모델 연결을 준비 중입니다.'
 
       return
     }
@@ -523,21 +485,13 @@ analyzeBtn.addEventListener('click', async () => {
       }
 
       const resultBox = document.createElement('section')
-
       resultBox.className = 'nutrition-result'
-
-      resultBox.style.cssText =
-        'padding:24px;margin-top:20px;border-radius:16px;background:#f0fdf4;text-align:left;'
 
       // 모의 테스트임을 명확히 표시
       if (isMock) {
         const label = document.createElement('p')
-
-        label.textContent =
-          '🧪 개발용 모의 분석 결과 (실제 AI 분석 아님)'
-
-        label.style.fontWeight = 'bold'
-
+        label.className = 'mock-label'
+        label.textContent = '개발용 모의 결과 (실제 AI 분석 아님)'
         resultBox.appendChild(label)
       }
 
@@ -545,66 +499,86 @@ analyzeBtn.addEventListener('click', async () => {
       const serving = nutrition.serving
       const shown = serving ?? nutrition
 
-      const rows = [
-        ['음식', nutrition.name_ko],
-        ['기준', serving ? serving.label : nutrition.basis],
-        ['칼로리', `${shown.kcal} kcal`],
-        ['탄수화물', `${shown.carbs_g} g`],
-        ['단백질', `${shown.protein_g} g`],
-        ['지방', `${shown.fat_g} g`],
-        [
-          'AI 신뢰도',
-          `${(analyzeResult.confidence * 100).toFixed(1)}%`
-        ]
+      // 영양정보 표처럼: 음식 이름과 칼로리를 크게, 아래에 탄·단·지
+      const head = document.createElement('div')
+      head.className = 'facts-head'
+
+      const nameBox = document.createElement('div')
+      const name = document.createElement('h3')
+      name.textContent = nutrition.name_ko
+      const basis = document.createElement('p')
+      basis.className = 'facts-basis'
+      basis.textContent =
+        `${serving ? serving.label : nutrition.basis} 기준 · AI 신뢰도 ${(analyzeResult.confidence * 100).toFixed(1)}%`
+      nameBox.append(name, basis)
+
+      const kcal = document.createElement('p')
+      kcal.className = 'facts-kcal'
+      kcal.textContent = `${shown.kcal}`
+      const unit = document.createElement('span')
+      unit.textContent = 'kcal'
+      kcal.appendChild(unit)
+
+      head.append(nameBox, kcal)
+      resultBox.appendChild(head)
+
+      // 칼로리 기여 비율 (탄수화물·단백질 4 kcal/g, 지방 9 kcal/g)
+      const macros = [
+        ['탄수화물', 'carbs', shown.carbs_g, 4],
+        ['단백질', 'protein', shown.protein_g, 4],
+        ['지방', 'fat', shown.fat_g, 9]
       ]
+      const energy = macros.reduce((acc, m) => acc + (m[2] ?? 0) * m[3], 0) || 1
 
-      rows.forEach(([label, value]) => {
-        const p = document.createElement('p')
+      const list = document.createElement('ul')
+      list.className = 'facts-rows'
 
-        p.textContent = `${label}: ${value}`
+      macros.forEach(([label, key, grams, factor]) => {
+        const li = document.createElement('li')
+        li.className = `facts-row ${key}`
 
-        resultBox.appendChild(p)
+        const l = document.createElement('span')
+        l.textContent = label
+        const v = document.createElement('span')
+        v.className = 'facts-value'
+        v.textContent = `${grams} g`
+        const bar = document.createElement('span')
+        bar.className = 'facts-bar'
+        const fill = document.createElement('i')
+        fill.style.width = `${Math.round(((grams ?? 0) * factor / energy) * 100)}%`
+        bar.appendChild(fill)
+
+        li.append(l, bar, v)
+        list.appendChild(li)
       })
 
-      // 100g/100ml 기준 안내
-      const caution = document.createElement('small')
+      resultBox.appendChild(list)
 
+      // 100g/100ml 기준 안내와 출처
+      const caution = document.createElement('p')
+      caution.className = 'facts-note'
       caution.textContent = serving
-        ? `${serving.label}은 식품영양성분 DB의 1회 식품중량입니다. 실제로 먹은 양에 따라 달라집니다. (${nutrition.basis}당 ${nutrition.kcal} kcal · 탄수화물 ${nutrition.carbs_g} g · 단백질 ${nutrition.protein_g} g · 지방 ${nutrition.fat_g} g)`
+        ? `${serving.label}은 식품영양성분 DB의 1회 제공량이에요. 실제 먹은 양에 따라 달라져요. ${nutrition.basis}당 ${nutrition.kcal} kcal · 탄 ${nutrition.carbs_g} g · 단 ${nutrition.protein_g} g · 지 ${nutrition.fat_g} g`
         : `영양값은 ${nutrition.basis} 기준이며 사진 속 실제 섭취량을 나타내지 않습니다.`
-
       resultBox.appendChild(caution)
 
-      // 영양정보 출처 표기 (K-FCDB)
-      const source = document.createElement('small')
-
-      source.style.display = 'block'
-      source.style.marginTop = '8px'
-
-      source.textContent =
-        '영양정보 출처: 식품영양성분 데이터베이스 (Korean Food Composition Database system, K-FCDB)'
-
+      const source = document.createElement('p')
+      source.className = 'facts-note'
+      source.textContent = !isMock && analyzeResult.model_version
+        ? `출처 K-FCDB · 모델 ${analyzeResult.model_version}`
+        : '출처 K-FCDB'
       resultBox.appendChild(source)
 
-      if (!isMock && analyzeResult.model_version) {
-        const version = document.createElement('small')
-
-        version.style.display = 'block'
-        version.style.color = '#6b7280'
-        version.textContent = `모델 버전: ${analyzeResult.model_version}`
-
-        resultBox.appendChild(version)
-      }
-
       document.querySelector('.upload-card').appendChild(resultBox)
+      resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 
       if (isMock) {
-        statusText.textContent = '✅ 모의 영양정보 화면 테스트 완료'
+        statusText.textContent = '모의 영양정보 화면 테스트 완료'
       } else if (analyzeResult.record_saved) {
-        statusText.textContent = '✅ 음식 분석이 완료되었습니다! "내가 먹은 음식"에 저장했어요.'
+        statusText.textContent = '기록에 저장했어요.'
         recordsView.refresh()
       } else {
-        statusText.textContent = '✅ 음식 분석이 완료되었습니다! (기록 저장은 실패했습니다)'
+        statusText.textContent = '분석은 끝났지만 기록 저장에 실패했어요.'
       }
 
       return
@@ -617,7 +591,7 @@ analyzeBtn.addEventListener('click', async () => {
     console.error('Upload failed:', error.message)
 
     statusText.textContent =
-      `❌ 처리 실패: ${error.message}`
+      `처리 실패: ${error.message}`
 
   } finally {
     isUploading = false
@@ -793,7 +767,7 @@ function authErrorMessage(error) {
 
 function onSignedIn() {
   loginBtn.textContent = '로그아웃'
-  statusText.textContent = '✅ NutriScan에 로그인했습니다.'
+  statusText.textContent = '로그인했어요.'
   showRecords(true)
   closeLoginModal()
 }
@@ -801,6 +775,8 @@ function onSignedIn() {
 // ================================
 // 6. 로그인 모달 열기 / 로그아웃
 // ================================
+
+document.querySelector('#introLoginBtn').addEventListener('click', () => loginBtn.click())
 
 loginBtn.addEventListener('click', async () => {
   try {
@@ -816,7 +792,7 @@ loginBtn.addEventListener('click', async () => {
       loginBtn.textContent = '로그인'
       clearAuthSecrets()
 
-      statusText.textContent = '로그아웃되었습니다.'
+      statusText.textContent = ''
       return
     }
 
@@ -968,7 +944,7 @@ confirmForm.addEventListener('submit', async (event) => {
 
     if (result.isSignedIn) {
       onSignedIn()
-      statusText.textContent = '✅ 가입을 마치고 로그인했습니다.'
+      statusText.textContent = '가입을 마치고 로그인했어요.'
     } else {
       loginEmail.value = pendingEmail
       showAuthView('login')

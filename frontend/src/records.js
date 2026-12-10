@@ -38,26 +38,37 @@ function isToday(iso) {
     d.getDate() === now.getDate()
 }
 
+// 오늘 기록은 시각만, 이전 기록은 날짜만
 function formatTime(iso) {
   const d = new Date(iso)
   const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return isToday(iso)
+    ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    : `${d.getMonth() + 1}/${d.getDate()}`
 }
 
-export function initRecords(container, { apiUrl, getIdToken }) {
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
+
+// 칼로리 기여 비율 (탄수화물·단백질 4 kcal/g, 지방 9 kcal/g)
+const MACROS = [
+  { key: 'carbs_g', label: '탄수화물', cls: 'carbs', factor: 4 },
+  { key: 'protein_g', label: '단백질', cls: 'protein', factor: 4 },
+  { key: 'fat_g', label: '지방', cls: 'fat', factor: 9 }
+]
+
+export function initRecords(container, { apiUrl, getIdToken, summaryContainer }) {
   container.innerHTML = `
-    <div class="records-head">
-      <h2>내가 먹은 음식</h2>
-      <button class="records-refresh" type="button">새로고침</button>
+    <div class="card-head">
+      <h2>기록</h2>
+      <button class="text-btn records-refresh" type="button">새로고침</button>
     </div>
-    <div class="records-summary"></div>
     <ul class="records-list"></ul>
-    <p class="records-empty" hidden>아직 기록이 없습니다. 음식 사진을 분석하면 자동으로 저장됩니다.</p>
-    <button class="records-more" type="button" hidden>더 보기</button>
+    <p class="records-empty" hidden>아직 기록이 없어요. 사진을 분석하면 자동으로 저장돼요.</p>
+    <button class="secondary-btn records-more" type="button" hidden>더 보기</button>
     <p class="records-status" role="status"></p>
   `
 
-  const summaryBox = container.querySelector('.records-summary')
+  const summaryBox = summaryContainer ?? container.appendChild(el('div'))
   const list = container.querySelector('.records-list')
   const empty = container.querySelector('.records-empty')
   const moreBtn = container.querySelector('.records-more')
@@ -85,28 +96,49 @@ export function initRecords(container, { apiUrl, getIdToken }) {
     return body
   }
 
+  // 오늘 먹은 양: 큰 칼로리 숫자 + 탄·단·지 비율 막대
   function renderSummary() {
     const today = records.filter((r) => r.status === 'success' && isToday(r.created_at))
     const sum = (key) => round1(today.reduce((acc, r) => acc + (servingOf(r)[key] ?? 0), 0))
+    const now = new Date()
 
     summaryBox.replaceChildren()
 
-    const title = el('p', 'records-summary-title', `오늘 ${today.length}개 음식`)
-    const kcal = el('p', 'records-summary-kcal', `${sum('kcal')} kcal`)
-    const macros = el('p', 'records-summary-macros',
-      `탄수화물 ${sum('carbs_g')} g · 단백질 ${sum('protein_g')} g · 지방 ${sum('fat_g')} g`)
-    const note = el('small', 'records-summary-note', '각 음식 1인분(식품영양성분 DB 식품중량) 기준 합계입니다.')
+    const head = el('div', 'today-head')
+    head.append(
+      el('h2', null, '오늘'),
+      el('span', 'today-date', `${now.getMonth() + 1}월 ${now.getDate()}일 ${WEEKDAYS[now.getDay()]}요일`)
+    )
 
-    summaryBox.append(title, kcal, macros, note)
+    const kcal = el('p', 'today-kcal', `${Math.round(sum('kcal')).toLocaleString('ko-KR')}`)
+    kcal.append(el('span', null, ' kcal'))
+    const count = el('p', 'today-count', today.length
+      ? `${today.length}개 음식 · 1인분 기준`
+      : '아직 기록한 음식이 없어요')
+
+    const grams = MACROS.map((m) => sum(m.key))
+    const energy = MACROS.reduce((acc, m, i) => acc + grams[i] * m.factor, 0)
+
+    const bar = el('div', 'macro-bar')
+    const legend = el('ul', 'macro-legend')
+    MACROS.forEach((m, i) => {
+      const seg = el('i', m.cls)
+      seg.style.width = energy ? `${(grams[i] * m.factor / energy) * 100}%` : '0'
+      bar.append(seg)
+
+      const item = el('li', m.cls)
+      item.append(el('span', 'macro-name', m.label), el('span', 'macro-value', `${grams[i]} g`))
+      legend.append(item)
+    })
+    if (!energy) bar.classList.add('empty')
+
+    summaryBox.append(head, kcal, count, bar, legend)
   }
 
   function renderItem(record) {
     const li = el('li', 'record-item')
     const ok = record.status === 'success'
     if (!ok) li.classList.add('rejected')
-
-    const main = el('div', 'record-main')
-    main.append(el('span', 'record-time', formatTime(record.created_at)))
 
     let name
     if (ok) {
@@ -115,26 +147,30 @@ export function initRecords(container, { apiUrl, getIdToken }) {
       name = REJECT_LABELS[record.status] || record.status
       const candidate = (record.top_k || []).find((c) => FOOD_NAMES[c.food_id])
       if (record.status === 'low_confidence' && candidate) {
-        name += ` (후보: ${FOOD_NAMES[candidate.food_id]})`
+        name += ` · 후보 ${FOOD_NAMES[candidate.food_id]}`
       }
     }
-    main.append(el('span', 'record-name', name))
 
-    if (ok) {
-      const serving = record.nutrition?.serving
-      main.append(el('span', 'record-kcal', `${servingOf(record).kcal} kcal`))
-      if (serving) main.append(el('span', 'record-serving', serving.label))
-    }
+    const time = el('span', 'record-time', formatTime(record.created_at))
 
-    const meta = el('div', 'record-meta',
-      `AI 신뢰도 ${(record.confidence * 100).toFixed(1)}% · 모델 ${record.model_version}`)
+    const body = el('div', 'record-body')
+    body.append(el('span', 'record-name', name))
+    const serving = record.nutrition?.serving
+    const metaParts = []
+    if (ok && serving) metaParts.push(serving.label)
+    metaParts.push(`신뢰도 ${(record.confidence * 100).toFixed(0)}%`)
+    body.append(el('span', 'record-meta', metaParts.join(' · ')))
+
+    const kcal = el('span', 'record-kcal', ok ? `${servingOf(record).kcal}` : '–')
+    if (ok) kcal.append(el('small', null, ' kcal'))
 
     const del = el('button', 'record-delete', '삭제')
     del.type = 'button'
     del.setAttribute('aria-label', `${name} 기록 삭제`)
     del.addEventListener('click', () => remove(record, del))
 
-    li.append(main, meta, del)
+    li.append(time, body, kcal, del)
+    li.title = `모델 ${record.model_version}`
     return li
   }
 
@@ -148,7 +184,7 @@ export function initRecords(container, { apiUrl, getIdToken }) {
   async function load(append = false) {
     if (loading) return
     loading = true
-    status.textContent = '기록을 불러오는 중...'
+    status.textContent = ''
 
     try {
       const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
@@ -161,7 +197,7 @@ export function initRecords(container, { apiUrl, getIdToken }) {
       render()
       status.textContent = ''
     } catch (error) {
-      status.textContent = `❌ ${error.message}`
+      status.textContent = error.message
     } finally {
       loading = false
     }
@@ -179,7 +215,7 @@ export function initRecords(container, { apiUrl, getIdToken }) {
       status.textContent = '기록을 삭제했습니다.'
     } catch (error) {
       button.disabled = false
-      status.textContent = `❌ ${error.message}`
+      status.textContent = error.message
     }
   }
 
