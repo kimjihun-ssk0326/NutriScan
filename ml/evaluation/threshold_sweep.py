@@ -32,10 +32,10 @@ def load_rgb(path):
         return img.convert("RGB")
 
 
-def collect(model_dir):
+def collect(model_dir, split_file):
     bundle = inf.model_fn(model_dir)
     ids = bundle["class_ids"]
-    with open(REPO / "data" / "manifests" / "split-v1.csv", encoding="utf-8") as fp:
+    with open(split_file, encoding="utf-8") as fp:
         rows = [r for r in csv.DictReader(fp) if r["split"] == "val"]
     probs, labels = [], []
     for r in rows:
@@ -49,6 +49,8 @@ def collect(model_dir):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("model_dir")
+    parser.add_argument("--split", type=Path, default=REPO / "data" / "manifests" / "split-v1.csv",
+                        help="split csv whose val rows are used")
     parser.add_argument("--cache", type=Path, help="save/reuse softmax outputs")
     args = parser.parse_args()
     warnings.simplefilter("ignore")
@@ -56,7 +58,7 @@ def main():
     if args.cache and args.cache.exists():
         data = torch.load(args.cache)
     else:
-        data = collect(args.model_dir)
+        data = collect(args.model_dir, args.split)
         if args.cache:
             torch.save(data, args.cache)
 
