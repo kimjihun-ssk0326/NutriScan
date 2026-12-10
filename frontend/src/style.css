@@ -44,11 +44,27 @@ button:disabled {
   line-height: 0;
 }
 
-/* 분자 구조식 스타일 워드마크 (src/assets/nutriscan-logo.svg) */
-.logo-img {
+/* 로고: 분자 고리 + 초록 스캔 점 아이콘 (src/assets/nutriscan-icon.svg) + 글자 */
+.logo {
+  gap: 8px;
+}
+
+.logo-icon {
   display: block;
-  height: 44px;
-  width: auto;
+  width: 40px;
+  height: 40px;
+}
+
+.logo-text {
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  line-height: 1;
+  color: #172b22;
+}
+
+.logo-text span {
+  color: #18a363;
 }
 
 .login-btn {
@@ -208,8 +224,13 @@ h1 span {
     padding: 0 18px;
   }
 
-  .logo-img {
+  .logo-icon {
+    width: 34px;
     height: 34px;
+  }
+
+  .logo-text {
+    font-size: 22px;
   }
 
   .main {

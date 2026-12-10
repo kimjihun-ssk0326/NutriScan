@@ -3,7 +3,7 @@ import './style.css'
 import { FOOD_NAMES } from './food-names.js'
 import { prepareImage, formatBytes, ImagePrepError, SERVER_LIMIT_BYTES } from './image-prep.js'
 import { initRecords } from './records.js'
-import logoUrl from './assets/nutriscan-logo.svg'
+import logoUrl from './assets/nutriscan-icon.svg'
 
 // AWS API Gateway 주소
 const API_URL =
@@ -17,7 +17,8 @@ document.querySelector('#app').innerHTML = `
   <div class="app">
     <header class="header">
       <div class="logo">
-        <img src="${logoUrl}" alt="NutriScan" class="logo-img">
+        <img src="${logoUrl}" alt="" class="logo-icon">
+        <span class="logo-text">Nutri<span>Scan</span></span>
       </div>
       <button class="login-btn" id="loginBtn">로그인</button>
     </header>
