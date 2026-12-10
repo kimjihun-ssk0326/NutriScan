@@ -1,0 +1,8 @@
+{
+  "appId": "com.nutriscan.app",
+  "appName": "NutriScan",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  }
+}

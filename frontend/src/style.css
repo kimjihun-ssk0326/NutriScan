@@ -445,3 +445,22 @@ h1 span {
   color: #9ca3af;
   font-size: 12px;
 }
+
+/* 카메라 / 앨범 버튼 */
+.pick-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.select-btn.secondary {
+  background: #ffffff;
+  color: #16834b;
+  border: 1px solid #18a363;
+}
+
+.pick-buttons .change-btn {
+  display: inline-block;
+  margin: 18px 6px;
+}

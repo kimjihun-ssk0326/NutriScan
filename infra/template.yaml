@@ -93,6 +93,8 @@ Resources:
         AllowOrigins:
           - http://localhost:5173
           - http://localhost:3000
+          # Android app (Capacitor WebView origin)
+          - https://localhost
         AllowHeaders:
           - Authorization
           - Content-Type

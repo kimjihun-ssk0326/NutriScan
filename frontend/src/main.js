@@ -48,17 +48,36 @@ document.querySelector('#app').innerHTML = `
             hidden
           >
 
-          <button class="select-btn" id="selectBtn">
-            사진 선택하기
-          </button>
+          <!-- capture: 휴대폰(웹·안드로이드 앱)에서 카메라를 바로 연다 -->
+          <input
+            type="file"
+            id="cameraInput"
+            accept="image/*"
+            capture="environment"
+            hidden
+          >
+
+          <div class="pick-buttons">
+            <button class="select-btn" id="cameraBtn">
+              카메라로 찍기
+            </button>
+            <button class="select-btn secondary" id="selectBtn">
+              앨범에서 선택
+            </button>
+          </div>
         </div>
 
         <div class="preview-area" id="previewArea" hidden>
           <img id="previewImage" alt="음식 사진 미리보기">
 
-          <button class="change-btn" id="changeBtn">
-            다른 사진 선택
-          </button>
+          <div class="pick-buttons">
+            <button class="change-btn" id="recaptureBtn">
+              다시 찍기
+            </button>
+            <button class="change-btn" id="changeBtn">
+              다른 사진 선택
+            </button>
+          </div>
         </div>
 
         <button class="analyze-btn" id="analyzeBtn" disabled>
@@ -102,8 +121,11 @@ document.querySelector('#app').innerHTML = `
 // ================================
 
 const imageInput = document.querySelector('#imageInput')
+const cameraInput = document.querySelector('#cameraInput')
 const selectBtn = document.querySelector('#selectBtn')
+const cameraBtn = document.querySelector('#cameraBtn')
 const changeBtn = document.querySelector('#changeBtn')
+const recaptureBtn = document.querySelector('#recaptureBtn')
 const analyzeBtn = document.querySelector('#analyzeBtn')
 
 const previewArea = document.querySelector('#previewArea')
@@ -167,19 +189,33 @@ selectBtn.addEventListener('click', () => {
   imageInput.click()
 })
 
+cameraBtn.addEventListener('click', () => {
+  cameraInput.click()
+})
+
 changeBtn.addEventListener('click', () => {
   if (!isUploading) {
     imageInput.click()
   }
 })
 
-imageInput.addEventListener('change', async () => {
+recaptureBtn.addEventListener('click', () => {
+  if (!isUploading) {
+    cameraInput.click()
+  }
+})
+
+imageInput.addEventListener('change', () => handlePickedFile(imageInput))
+cameraInput.addEventListener('change', () => handlePickedFile(cameraInput))
+
+// 앨범·카메라 어느 쪽으로 골라도 같은 준비 과정을 거친다
+async function handlePickedFile(input) {
   if (isUploading) return
 
-  const file = imageInput.files[0]
+  const file = input.files[0]
 
   // 같은 파일을 다시 선택할 수 있도록 초기화
-  imageInput.value = ''
+  input.value = ''
 
   if (!file) return
 
@@ -234,7 +270,7 @@ imageInput.addEventListener('change', async () => {
   } else {
     statusText.textContent = '사진이 선택되었습니다. (JPG로 변환해서 올립니다)'
   }
-})
+}
 
 // ================================
 // 4. AWS S3 이미지 업로드
@@ -249,6 +285,7 @@ analyzeBtn.addEventListener('click', async () => {
   isUploading = true
   analyzeBtn.disabled = true
   changeBtn.disabled = true
+  recaptureBtn.disabled = true
 
   statusText.textContent = '업로드 준비 중...'
 
@@ -585,6 +622,7 @@ analyzeBtn.addEventListener('click', async () => {
     isUploading = false
     analyzeBtn.disabled = !selectedFile
     changeBtn.disabled = false
+    recaptureBtn.disabled = false
   }
 })
 
