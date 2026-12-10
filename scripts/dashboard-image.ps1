@@ -6,7 +6,7 @@ NutriScan: CloudWatch 대시보드 그래프를 그림 파일 하나로 받기 (
 
   powershell -ExecutionPolicy Bypass -File scripts\dashboard-image.ps1
 
-- 위: 분석 결과 (성공 / 거절 / 오류, 15분 합계)
+- 위: 분석 결과 합계 (성공 / 거절 / 오류)
 - 아래: 분석 응답 시간 (p50 / p95)
 - 바탕화면에 nutriscan-dashboard.png로 저장한다. 계정 번호는 그림에 나오지 않는다.
 - 시간 범위를 바꾸려면: -Hours 24
@@ -32,28 +32,35 @@ aws sts get-caller-identity --query Arn --output text 2>$null | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail 'AWS 로그인이 안 되어 있습니다. aws login 후 다시 실행하세요.' }
 Ok 'AWS 로그인 확인 (계정 번호는 출력하지 않음)'
 
+# AWS가 그리는 그림에는 한글 글꼴이 없어 글자가 네모로 깨진다.
+# 그래서 그래프에는 제목·범례를 넣지 않고, 한글 제목과 범례는 여기서 맑은 고딕으로 직접 쓴다.
 $Width = 900
-$Height = 380
-$Common = "`"region`": `"$Region`", `"start`": `"-PT$($Hours)H`", `"timezone`": `"+0900`", `"width`": $Width, `"height`": $Height"
+$ChartH = 330
+$HeadH = 70
+$Common = "`"region`": `"$Region`", `"start`": `"-PT$($Hours)H`", `"timezone`": `"+0900`", `"width`": $Width, `"height`": $ChartH, `"legend`": {`"position`": `"hidden`"}"
 
 $Widgets = @(
-    @{ Name = '분석 결과'; Json = @"
+    @{ Name = '분석 결과'; Title = "분석 결과 (최근 $($Hours)시간 합계, 건수)"
+       Legend = @(@('성공', '#2ca02c'), @('거절 (음식 아님·판별 어려움)', '#ff7f0e'), @('오류', '#d62728'))
+       Json = @"
 { $Common,
-  "title": "분석 결과 (15분 합계)", "view": "timeSeries", "stacked": true, "period": 900, "stat": "Sum",
+  "view": "bar", "setPeriodToTimeRange": true, "stat": "Sum",
   "metrics": [
-    ["NutriScan", "SuccessCount", "Service", "Analyze", {"label": "성공", "color": "#2ca02c"}],
-    [".", "RejectedCount", ".", ".", {"label": "거절 (음식 아님·확신 낮음)", "color": "#ff7f0e"}],
-    [".", "ErrorCount", ".", ".", {"label": "오류", "color": "#d62728"}]
+    ["NutriScan", "SuccessCount", "Service", "Analyze", {"color": "#2ca02c"}],
+    [".", "RejectedCount", ".", ".", {"color": "#ff7f0e"}],
+    [".", "ErrorCount", ".", ".", {"color": "#d62728"}]
   ],
   "yAxis": {"left": {"min": 0, "showUnits": false}}
 }
 "@ },
-    @{ Name = '응답 시간'; Json = @"
+    @{ Name = '응답 시간'; Title = "분석 응답 시간 (최근 $($Hours)시간, ms)"
+       Legend = @(@('중앙값 p50', '#1f77b4'), @('p95', '#9467bd'))
+       Json = @"
 { $Common,
-  "title": "분석 응답 시간 (ms)", "view": "timeSeries", "period": 900,
+  "view": "bar", "setPeriodToTimeRange": true,
   "metrics": [
-    ["NutriScan", "LatencyMs", "Service", "Analyze", {"stat": "p50", "label": "p50", "color": "#1f77b4"}],
-    ["...", {"stat": "p95", "label": "p95", "color": "#9467bd"}]
+    ["NutriScan", "LatencyMs", "Service", "Analyze", {"stat": "p50", "color": "#1f77b4"}],
+    ["...", {"stat": "p95", "color": "#9467bd"}]
   ],
   "yAxis": {"left": {"min": 0, "showUnits": false}}
 }
@@ -62,7 +69,6 @@ $Widgets = @(
 
 # ---------------------------------------------------------------------------
 Step '2' "그래프 그리기 (서울, 최근 $Hours 시간)"
-$Pngs = @()
 $i = 0
 foreach ($w in $Widgets) {
     $i++
@@ -72,24 +78,38 @@ foreach ($w in $Widgets) {
     $B64 = aws cloudwatch get-metric-widget-image --region $Region --metric-widget "file://$JsonPath" --output-format png --query MetricWidgetImage --output text
     if ($LASTEXITCODE -ne 0 -or -not $B64) { Fail "$($w.Name) 그래프를 받지 못했습니다." }
     [System.IO.File]::WriteAllBytes($PngPath, [Convert]::FromBase64String(($B64 -join '').Trim()))
-    $Pngs += $PngPath
+    $w.Png = $PngPath
     Ok "$($w.Name) 그래프"
 }
 
 # ---------------------------------------------------------------------------
-Step '3' '그림 하나로 합치기'
+Step '3' '한글 제목을 붙여 그림 하나로 합치기'
 Add-Type -AssemblyName System.Drawing
-$Gap = 20
-$Canvas = New-Object System.Drawing.Bitmap $Width, ($Height * 2 + $Gap)
+$Gap = 24
+$Canvas = New-Object System.Drawing.Bitmap $Width, (($HeadH + $ChartH) * 2 + $Gap)
 $G = [System.Drawing.Graphics]::FromImage($Canvas)
 $G.Clear([System.Drawing.Color]::White)
+$G.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+$TitleFont = New-Object System.Drawing.Font 'Malgun Gothic', 15, ([System.Drawing.FontStyle]::Bold)
+$LegendFont = New-Object System.Drawing.Font 'Malgun Gothic', 11
+$Ink = New-Object System.Drawing.SolidBrush ([System.Drawing.ColorTranslator]::FromHtml('#16191f'))
 $y = 0
-foreach ($p in $Pngs) {
-    $Img = [System.Drawing.Image]::FromFile($p)
-    $G.DrawImage($Img, 0, $y, $Width, $Height)
+foreach ($w in $Widgets) {
+    $G.DrawString($w.Title, $TitleFont, $Ink, 16, ($y + 6))
+    $x = 18
+    foreach ($item in $w.Legend) {
+        $Brush = New-Object System.Drawing.SolidBrush ([System.Drawing.ColorTranslator]::FromHtml($item[1]))
+        $G.FillRectangle($Brush, $x, ($y + 45), 13, 13)
+        $Brush.Dispose()
+        $G.DrawString($item[0], $LegendFont, $Ink, ($x + 18), ($y + 40))
+        $x += 18 + $G.MeasureString($item[0], $LegendFont).Width + 22
+    }
+    $Img = [System.Drawing.Image]::FromFile($w.Png)
+    $G.DrawImage($Img, 0, ($y + $HeadH), $Width, $ChartH)
     $Img.Dispose()
-    $y += $Height + $Gap
+    $y += $HeadH + $ChartH + $Gap
 }
+$TitleFont.Dispose(); $LegendFont.Dispose(); $Ink.Dispose()
 $G.Dispose()
 $Out = Join-Path ([Environment]::GetFolderPath('Desktop')) 'nutriscan-dashboard.png'
 $Canvas.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
