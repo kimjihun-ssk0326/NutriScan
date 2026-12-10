@@ -1,7 +1,7 @@
 """K-FCDB 원본 엑셀에서 당류·나트륨을 찾아 foods-v1.json에 넣는다.
 
     python -m pip install openpyxl
-    python data/add_sugar_sodium.py "C:/경로/K-FCDB 음식DB.xlsx"
+    python data/add_sugar_sodium.py "C:/경로/K-FCDB 음식DB.xlsx"   (CSV도 됨)
 
 - foods-v1.json의 kfcdb_code(식품코드)로 행을 찾는다.
 - 엑셀의 에너지(kcal)가 foods-v1.json의 kcal과 같은지 확인해서, 같은 행·같은 기준량인지 검증한다.
@@ -10,15 +10,12 @@
 - 엑셀 파일은 읽기만 한다.
 """
 
+import csv
 import json
 import re
 import sys
 from pathlib import Path
 
-try:
-    from openpyxl import load_workbook
-except ImportError:
-    sys.exit("openpyxl이 없습니다. 먼저 실행: python -m pip install openpyxl")
 
 JSON_PATH = Path(__file__).parent / "foods-v1.json"
 
@@ -39,6 +36,34 @@ def number(value):
         return float(str(value).replace(",", "").strip())
     except ValueError:
         return None
+
+
+class CsvSheet:
+    """CSV를 엑셀 시트처럼 읽는다 (공공데이터포털 CSV는 보통 CP949)."""
+
+    def __init__(self, path):
+        self.title = path.name
+        for encoding in ("utf-8-sig", "cp949"):
+            try:
+                with path.open(encoding=encoding, newline="") as f:
+                    self.rows = [tuple(r) for r in csv.reader(f)]
+                return
+            except UnicodeDecodeError:
+                continue
+        sys.exit("CSV 글자 인코딩을 읽지 못했습니다.")
+
+    def iter_rows(self, min_row=1, max_row=None, values_only=True):
+        return iter(self.rows[min_row - 1:max_row])
+
+
+def open_sheets(path):
+    if path.suffix.lower() == ".csv":
+        return [CsvSheet(path)]
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        sys.exit("openpyxl이 없습니다. 먼저 실행: python -m pip install openpyxl")
+    return load_workbook(path, read_only=True, data_only=True).worksheets
 
 
 def find_columns(ws):
@@ -74,8 +99,7 @@ def main():
     wanted = {f["kfcdb_code"]: f for f in data["foods"]}
     found = {}
 
-    wb = load_workbook(xlsx, read_only=True, data_only=True)
-    for ws in wb.worksheets:
+    for ws in open_sheets(xlsx):
         header_row, cols = find_columns(ws)
         if not cols:
             continue
