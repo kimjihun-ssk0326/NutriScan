@@ -2,6 +2,7 @@ import { login, logout, getUser, getIdToken, register, confirmRegistration, rese
 import './style.css'
 import { FOOD_NAMES } from './food-names.js'
 import { prepareImage, ImagePrepError } from './image-prep.js'
+import { factsRows, hasLimits, DAILY_NOTE } from './nutrients.js'
 import { initRecords } from './records.js'
 import logoUrl from './assets/nutriscan-icon.svg'
 
@@ -383,7 +384,9 @@ analyzeBtn.addEventListener('click', async () => {
               kcal: 639,
               carbs_g: 84.8,
               protein_g: 30.9,
-              fat_g: 19.4
+              fat_g: 19.4,
+              sugars_g: 9.7,
+              sodium_mg: 1355
             }
           }
         }
@@ -515,37 +518,8 @@ analyzeBtn.addEventListener('click', async () => {
       head.append(nameBox, kcal)
       resultBox.appendChild(head)
 
-      // 칼로리 기여 비율 (탄수화물·단백질 4 kcal/g, 지방 9 kcal/g)
-      const macros = [
-        ['탄수화물', 'carbs', shown.carbs_g, 4],
-        ['단백질', 'protein', shown.protein_g, 4],
-        ['지방', 'fat', shown.fat_g, 9]
-      ]
-      const energy = macros.reduce((acc, m) => acc + (m[2] ?? 0) * m[3], 0) || 1
-
-      const list = document.createElement('ul')
-      list.className = 'facts-rows'
-
-      macros.forEach(([label, key, grams, factor]) => {
-        const li = document.createElement('li')
-        li.className = `facts-row ${key}`
-
-        const l = document.createElement('span')
-        l.textContent = label
-        const v = document.createElement('span')
-        v.className = 'facts-value'
-        v.textContent = `${grams} g`
-        const bar = document.createElement('span')
-        bar.className = 'facts-bar'
-        const fill = document.createElement('i')
-        fill.style.width = `${Math.round(((grams ?? 0) * factor / energy) * 100)}%`
-        bar.appendChild(fill)
-
-        li.append(l, bar, v)
-        list.appendChild(li)
-      })
-
-      resultBox.appendChild(list)
+      // 탄·단·지(칼로리 비율) + 당류·나트륨(하루 기준치 대비)
+      resultBox.appendChild(factsRows(shown))
 
       // 100g/100ml 기준 안내와 출처
       const caution = document.createElement('p')
@@ -554,6 +528,13 @@ analyzeBtn.addEventListener('click', async () => {
         ? `${serving.label}은 식품영양성분 DB의 1회 제공량이에요. 실제 먹은 양에 따라 달라져요. ${nutrition.basis}당 ${nutrition.kcal} kcal · 탄 ${nutrition.carbs_g} g · 단 ${nutrition.protein_g} g · 지 ${nutrition.fat_g} g`
         : `영양값은 ${nutrition.basis} 기준이며 사진 속 실제 섭취량을 나타내지 않습니다.`
       resultBox.appendChild(caution)
+
+      if (hasLimits(shown)) {
+        const daily = document.createElement('p')
+        daily.className = 'facts-note'
+        daily.textContent = DAILY_NOTE
+        resultBox.appendChild(daily)
+      }
 
       const source = document.createElement('p')
       source.className = 'facts-note'

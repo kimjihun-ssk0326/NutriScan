@@ -158,12 +158,12 @@ class HandlerTestBase(unittest.TestCase):
     image = None
 
     def run_handler(self, answer, endpoint="nutriscan-food-classifier", ev=None,
-                    records=None):
+                    records=None, food_table=None):
         data = self.image or tiny_jpeg()
         fake_sm = FakeSageMaker(answer)
         with mock.patch.object(handler, "s3", FakeS3(data)), \
              mock.patch.object(handler, "sagemaker", fake_sm), \
-             mock.patch.object(nutrition, "table", FakeFoodTable()), \
+             mock.patch.object(nutrition, "table", food_table or FakeFoodTable()), \
              mock.patch.object(records_store, "table", records), \
              mock.patch("builtins.print"), \
              mock.patch.dict(os.environ, {"SAGEMAKER_ENDPOINT_NAME": endpoint}):
@@ -278,6 +278,19 @@ class ServingTest(unittest.TestCase):
         self.assertEqual(s["kcal"], 202.0)
 
 
+    def test_sugars_and_sodium_scaled_when_present(self):
+        item = {"basis": "100g", "serving_raw": "450g", "kcal": Decimal("142"), "carbs_g": Decimal("18.84"),
+                "protein_g": Decimal("6.86"), "fat_g": Decimal("4.32"),
+                "sugars_g": Decimal("2.15"), "sodium_mg": Decimal("301")}
+        s = nutrition.per_serving(item)
+        self.assertEqual(s["sugars_g"], 9.7)
+        self.assertEqual(s["sodium_mg"], 1355.0)
+        del item["sugars_g"], item["sodium_mg"]
+        s = nutrition.per_serving(item)
+        self.assertNotIn("sugars_g", s)
+        self.assertNotIn("sodium_mg", s)
+
+
 class RecordAndLogTest(HandlerTestBase):
     """Analyze saves model results to the records table and logs every request."""
 
@@ -299,6 +312,18 @@ class RecordAndLogTest(HandlerTestBase):
         self.assertIsInstance(item["confidence"], Decimal)
         self.assertEqual(item["model_version"], "mnv3l-c1-20261204-d7b82b40")
         self.assertRegex(item["record_id"], r"^\d{13}-[0-9a-f]{8}$")
+
+    def test_sugars_and_sodium_are_returned_and_saved(self):
+        food_table = FakeFoodTable()
+        food_table.items["bibimbap"].update({"sugars_g": Decimal("2.15"), "sodium_mg": Decimal("301")})
+        table = FakeRecordsTable()
+        status, body, _ = self.run_handler(model_result(), records=table, food_table=food_table)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["nutrition"]["sodium_mg"], 301.0)
+        self.assertEqual(body["nutrition"]["serving"]["sodium_mg"], 1355.0)
+        saved = table.items[0]["nutrition"]
+        self.assertEqual(saved["sugars_g"], Decimal("2.15"))
+        self.assertEqual(saved["serving"]["sugars_g"], Decimal("9.7"))
 
     def test_rejection_is_saved_without_nutrition(self):
         table = FakeRecordsTable()

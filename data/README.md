@@ -29,6 +29,7 @@ NutriScan 프로젝트에서 사용하는 음식 영양정보 데이터입니다
 - 탄수화물(g)
 - 단백질(g)
 - 지방(g)
+- 당류(g), 나트륨(mg): K-FCDB 원본에서 `python data/add_sugar_sodium.py "엑셀 경로"`로 채움 (값이 없는 음식은 비워 둠). DynamoDB 반영은 `scripts/update-nutrition.ps1`
 - 데이터 출처
 
 ## Development Status

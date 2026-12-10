@@ -22,6 +22,9 @@ def to_json_number(value):
     return value
 
 
+# K-FCDB에 값이 있는 음식만 들어 있는 추가 영양소 (키, 1인분 반올림 자리수)
+OPTIONAL_NUTRIENTS = (("sugars_g", 1), ("sodium_mg", 0))
+
 SERVING_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(g|ml)\s*$")
 BASIS_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(g|ml)\s*$")
 
@@ -58,7 +61,7 @@ def per_serving(item):
     unit = serving.group(2)
     amount_text = f"{amount.normalize():f}"
 
-    return {
+    result = {
         "amount": float(amount),
         "unit": unit,
         "label": f"1인분 {amount_text}{unit}",
@@ -67,6 +70,12 @@ def per_serving(item):
         "protein_g": scaled("protein_g", 1),
         "fat_g": scaled("fat_g", 1),
     }
+
+    for key, places in OPTIONAL_NUTRIENTS:
+        if item.get(key) is not None:
+            result[key] = scaled(key, places)
+
+    return result
 
 
 def get_food_nutrition(food_id):
@@ -96,7 +105,7 @@ def get_food_nutrition(food_id):
     if not item:
         return None
 
-    return {
+    result = {
         "food_id": item["food_id"],
         "name_ko": item["name_ko"],
         "basis": item["basis"],
@@ -110,3 +119,9 @@ def get_food_nutrition(food_id):
         "source": item.get("source"),
         "data_version": item.get("data_version")
     }
+
+    for key, _ in OPTIONAL_NUTRIENTS:
+        if item.get(key) is not None:
+            result[key] = to_json_number(item[key])
+
+    return result

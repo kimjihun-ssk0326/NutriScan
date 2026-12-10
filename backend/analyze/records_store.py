@@ -93,6 +93,9 @@ def build_item(user_id, request_id, s3_key, model_result, nutrition=None,
                 "data_version": nutrition.get("data_version"),
             },
         })
+        for key in ("sugars_g", "sodium_mg"):
+            if nutrition.get(key) is not None:
+                item["nutrition"][key] = to_decimal(nutrition[key])
 
     return item
 

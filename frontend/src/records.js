@@ -8,6 +8,7 @@
 // 외부 응답은 innerHTML이 아니라 textContent로만 넣는다.
 
 import { FOOD_NAMES } from './food-names.js'
+import { MACROS, LIMITS, factsRows, hasLimits, formatAmount, dailyPercent, DAILY_NOTE } from './nutrients.js'
 
 const PAGE_SIZE = 50
 
@@ -47,13 +48,6 @@ function formatDateTime(iso) {
 }
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
-
-// 칼로리 기여 비율 (탄수화물·단백질 4 kcal/g, 지방 9 kcal/g)
-const MACROS = [
-  { key: 'carbs_g', label: '탄수화물', cls: 'carbs', factor: 4 },
-  { key: 'protein_g', label: '단백질', cls: 'protein', factor: 4 },
-  { key: 'fat_g', label: '지방', cls: 'fat', factor: 9 }
-]
 
 export function initRecords(container, { apiUrl, getIdToken, summaryContainer }) {
   container.innerHTML = `
@@ -145,6 +139,29 @@ export function initRecords(container, { apiUrl, getIdToken, summaryContainer })
     if (!energy) bar.classList.add('empty')
 
     summaryBox.append(head, kcal, count, bar, legend)
+
+    // 당류·나트륨: 값이 있는 기록만 더하고, 하루 기준치 대비로 보여 준다
+    const withLimits = today.filter((r) => hasLimits(servingOf(r)))
+    if (withLimits.length) {
+      const limits = el('ul', 'today-limits')
+      LIMITS.forEach((l) => {
+        const total = withLimits.reduce((acc, r) => acc + (servingOf(r)[l.key] ?? 0), 0)
+        const pct = dailyPercent(total, l)
+        const item = el('li', pct >= 100 ? `${l.cls} over` : l.cls)
+        const top = el('div', 'limit-top')
+        top.append(el('span', 'limit-name', l.label), el('span', 'limit-value', formatAmount(total, l)))
+        const meter = el('span', 'limit-bar')
+        const fill = el('i')
+        fill.style.width = `${Math.min(pct, 100)}%`
+        meter.append(fill)
+        item.append(top, meter, el('span', 'limit-pct', `하루 기준치의 ${pct}%`))
+        limits.append(item)
+      })
+      summaryBox.append(limits)
+      if (withLimits.length < today.length) {
+        summaryBox.append(el('p', 'today-note', `당류·나트륨은 값이 있는 ${withLimits.length}개 음식만 더했어요`))
+      }
+    }
   }
 
   function nameOf(record) {
@@ -227,26 +244,14 @@ export function initRecords(container, { apiUrl, getIdToken, summaryContainer })
 
     const parts = [photo(record, 'detail-photo'), head]
 
-    if (ok) {
-      const rows = el('ul', 'facts-rows')
-      const energy = MACROS.reduce((acc, m) => acc + (serving[m.key] ?? 0) * m.factor, 0)
-      MACROS.forEach((m) => {
-        const row = el('li', `facts-row ${m.cls}`)
-        const barBox = el('span', 'facts-bar')
-        const fill = el('i')
-        fill.style.width = energy ? `${((serving[m.key] ?? 0) * m.factor / energy) * 100}%` : '0'
-        barBox.append(fill)
-        row.append(el('span', null, m.label), barBox, el('span', 'facts-value', `${round1(serving[m.key] ?? 0)} g`))
-        rows.append(row)
-      })
-      parts.push(rows)
-    }
+    if (ok) parts.push(factsRows(serving))
 
     const meta = []
     if (ok && record.nutrition?.serving?.label) meta.push(`${record.nutrition.serving.label} 기준`)
     meta.push(`AI 신뢰도 ${((record.confidence ?? 0) * 100).toFixed(0)}%`)
     if (!ok && candidateOf(record)) meta.push(`후보 ${candidateOf(record)}`)
     parts.push(el('p', 'detail-meta', meta.join(' · ')))
+    if (ok && hasLimits(serving)) parts.push(el('p', 'detail-meta', DAILY_NOTE))
 
     const del = el('button', 'detail-delete', '기록 삭제')
     del.type = 'button'
