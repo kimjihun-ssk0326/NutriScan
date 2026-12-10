@@ -40,14 +40,15 @@ button:disabled {
 .logo {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 24px;
-  font-weight: 800;
-  color: #198754;
+  margin: 0;
+  line-height: 0;
 }
 
-.logo-icon {
-  font-size: 32px;
+/* 분자 구조식 스타일 워드마크 (src/assets/nutriscan-logo.svg) */
+.logo-img {
+  display: block;
+  height: 44px;
+  width: auto;
 }
 
 .login-btn {
@@ -201,6 +202,10 @@ h1 span {
   .header {
     height: 68px;
     padding: 0 18px;
+  }
+
+  .logo-img {
+    height: 34px;
   }
 
   .main {

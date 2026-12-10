@@ -3,6 +3,7 @@ import './style.css'
 import { FOOD_NAMES } from './food-names.js'
 import { prepareImage, formatBytes, ImagePrepError, SERVER_LIMIT_BYTES } from './image-prep.js'
 import { initRecords } from './records.js'
+import logoUrl from './assets/nutriscan-logo.svg'
 
 // AWS API Gateway 주소
 const API_URL =
@@ -16,8 +17,7 @@ document.querySelector('#app').innerHTML = `
   <div class="app">
     <header class="header">
       <div class="logo">
-        <span class="logo-icon">✳</span>
-        <span>NutriScan</span>
+        <img src="${logoUrl}" alt="NutriScan" class="logo-img">
       </div>
       <button class="login-btn" id="loginBtn">로그인</button>
     </header>
@@ -28,7 +28,7 @@ document.querySelector('#app').innerHTML = `
       <h1>
         사진 한 장으로<br>
         <span>음식 영양정보 확인</span>
-      </h1>
+      </div>
 
       <p class="subtitle">
         음식 사진을 업로드하면 AI가 음식 종류를 분석하고<br>
