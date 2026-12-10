@@ -464,3 +464,36 @@ h1 span {
   display: inline-block;
   margin: 18px 6px;
 }
+
+/* 로그인 / 회원가입 전환 */
+.auth-switch {
+  margin-top: 18px;
+}
+
+.link-btn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #16834b;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn:disabled {
+  color: #9bb5a6;
+  cursor: default;
+}
+
+.password-rule,
+.privacy-note {
+  display: block;
+  color: #718077;
+  font-size: 12px;
+  text-align: left;
+}
+
+.privacy-note {
+  margin-top: 14px;
+  text-align: center;
+}

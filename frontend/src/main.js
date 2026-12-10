@@ -1,4 +1,4 @@
-import { login, logout, getUser, getIdToken } from './auth.js'
+import { login, logout, getUser, getIdToken, register, confirmRegistration, resendCode } from './auth.js'
 import './style.css'
 import { FOOD_NAMES } from './food-names.js'
 import { prepareImage, formatBytes, ImagePrepError, SERVER_LIMIT_BYTES } from './image-prep.js'
@@ -627,7 +627,7 @@ analyzeBtn.addEventListener('click', async () => {
 })
 
 // ================================
-// 5. Cognito 로그인 모달 생성
+// 5. Cognito 로그인 / 회원가입 모달 생성
 // ================================
 
 const loginModal = document.createElement('div')
@@ -637,34 +637,62 @@ loginModal.hidden = true
 
 loginModal.innerHTML = `
   <div class="login-box">
-    <button class="close-login" id="closeLogin">✕</button>
+    <button class="close-login" id="closeLogin" aria-label="닫기">✕</button>
 
-    <h2>NutriScan 로그인</h2>
-    <p>계정에 로그인하고 음식 분석을 시작하세요.</p>
+    <!-- 로그인 -->
+    <section id="loginView">
+      <h2>NutriScan 로그인</h2>
+      <p>계정에 로그인하고 음식 분석을 시작하세요.</p>
 
-    <form id="loginForm">
-      <input
-        type="email"
-        id="loginEmail"
-        placeholder="이메일 주소"
-        autocomplete="username"
-        required
-      >
+      <form id="loginForm">
+        <input type="email" id="loginEmail" placeholder="이메일 주소" autocomplete="username" required>
+        <input type="password" id="loginPassword" placeholder="비밀번호" autocomplete="current-password" required>
+        <button type="submit" id="loginSubmit">로그인</button>
+      </form>
 
-      <input
-        type="password"
-        id="loginPassword"
-        placeholder="비밀번호"
-        autocomplete="current-password"
-        required
-      >
+      <p class="auth-switch">
+        계정이 없나요? <button type="button" class="link-btn" id="toSignup">회원가입</button>
+      </p>
+    </section>
 
-      <button type="submit" id="loginSubmit">
-        로그인
-      </button>
-    </form>
+    <!-- 회원가입 -->
+    <section id="signupView" hidden>
+      <h2>회원가입</h2>
+      <p>이메일로 인증 코드를 보내 드려요.</p>
 
-    <p id="loginMessage"></p>
+      <form id="signupForm">
+        <input type="email" id="signupEmail" placeholder="이메일 주소" autocomplete="username" required>
+        <input type="password" id="signupPassword" placeholder="비밀번호" autocomplete="new-password" required>
+        <input type="password" id="signupPassword2" placeholder="비밀번호 확인" autocomplete="new-password" required>
+        <small class="password-rule">8자 이상, 영문 대문자·소문자·숫자·특수문자를 모두 포함</small>
+        <button type="submit" id="signupSubmit">인증 코드 받기</button>
+      </form>
+
+      <small class="privacy-note">
+        올린 사진과 분석 기록은 내 계정에만 저장되고, 기록 목록에서 언제든 삭제할 수 있어요.
+      </small>
+
+      <p class="auth-switch">
+        이미 계정이 있나요? <button type="button" class="link-btn" id="toLogin">로그인</button>
+      </p>
+    </section>
+
+    <!-- 이메일 인증 코드 확인 -->
+    <section id="confirmView" hidden>
+      <h2>이메일 인증</h2>
+      <p id="confirmHint">이메일로 받은 6자리 코드를 입력하세요.</p>
+
+      <form id="confirmForm">
+        <input type="text" id="confirmCode" placeholder="인증 코드 6자리" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+        <button type="submit" id="confirmSubmit">인증하고 시작하기</button>
+      </form>
+
+      <p class="auth-switch">
+        메일이 안 왔나요? <button type="button" class="link-btn" id="resendCodeBtn">코드 다시 받기</button>
+      </p>
+    </section>
+
+    <p id="loginMessage" role="status"></p>
   </div>
 `
 
@@ -676,6 +704,98 @@ const loginSubmit = document.querySelector('#loginSubmit')
 
 const loginEmail = document.querySelector('#loginEmail')
 const loginPassword = document.querySelector('#loginPassword')
+
+const loginView = document.querySelector('#loginView')
+const signupView = document.querySelector('#signupView')
+const confirmView = document.querySelector('#confirmView')
+
+const signupForm = document.querySelector('#signupForm')
+const signupEmail = document.querySelector('#signupEmail')
+const signupPassword = document.querySelector('#signupPassword')
+const signupPassword2 = document.querySelector('#signupPassword2')
+const signupSubmit = document.querySelector('#signupSubmit')
+
+const confirmForm = document.querySelector('#confirmForm')
+const confirmCode = document.querySelector('#confirmCode')
+const confirmHint = document.querySelector('#confirmHint')
+const confirmSubmit = document.querySelector('#confirmSubmit')
+const resendCodeBtn = document.querySelector('#resendCodeBtn')
+
+// 인증 단계에서 쓰는 값. 비밀번호는 인증 직후 자동 로그인에만 쓰고 바로 지운다.
+let pendingEmail = ''
+let pendingPassword = ''
+
+function showAuthView(name) {
+  loginView.hidden = name !== 'login'
+  signupView.hidden = name !== 'signup'
+  confirmView.hidden = name !== 'confirm'
+  loginMessage.textContent = ''
+}
+
+function clearAuthSecrets() {
+  loginPassword.value = ''
+  signupPassword.value = ''
+  signupPassword2.value = ''
+  confirmCode.value = ''
+  pendingPassword = ''
+}
+
+function closeLoginModal() {
+  loginModal.hidden = true
+  clearAuthSecrets()
+}
+
+function goToConfirm(email, password) {
+  pendingEmail = email
+  pendingPassword = password
+  confirmHint.textContent = `${email}(으)로 받은 6자리 코드를 입력하세요.`
+  showAuthView('confirm')
+  confirmCode.focus()
+}
+
+// Cognito 사용자 풀의 비밀번호 규칙과 같게 미리 확인
+function passwordProblem(password) {
+  if (password.length < 8) return '비밀번호는 8자 이상이어야 합니다.'
+  if (!/[A-Z]/.test(password)) return '비밀번호에 영문 대문자를 넣어 주세요.'
+  if (!/[a-z]/.test(password)) return '비밀번호에 영문 소문자를 넣어 주세요.'
+  if (!/[0-9]/.test(password)) return '비밀번호에 숫자를 넣어 주세요.'
+  if (!/[^A-Za-z0-9]/.test(password)) return '비밀번호에 특수문자를 넣어 주세요.'
+  return null
+}
+
+// Cognito 오류 이름 → 사용자 안내 (원문 메시지는 화면에 내보내지 않음)
+function authErrorMessage(error) {
+  switch (error?.name) {
+    case 'UsernameExistsException':
+      return '이미 가입된 이메일입니다. 로그인해 주세요.'
+    case 'InvalidPasswordException':
+      return '비밀번호 규칙에 맞지 않습니다. 8자 이상, 대문자·소문자·숫자·특수문자를 모두 넣어 주세요.'
+    case 'InvalidParameterException':
+      return '입력한 값을 다시 확인해 주세요.'
+    case 'CodeMismatchException':
+      return '인증 코드가 맞지 않습니다.'
+    case 'ExpiredCodeException':
+      return '인증 코드가 만료되었습니다. 코드를 다시 받아 주세요.'
+    case 'CodeDeliveryFailureException':
+      return '인증 메일을 보내지 못했습니다. 이메일 주소를 확인해 주세요.'
+    case 'LimitExceededException':
+    case 'TooManyRequestsException':
+    case 'TooManyFailedAttemptsException':
+      return '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.'
+    case 'NotAuthorizedException':
+    case 'UserNotFoundException':
+      return '이메일 또는 비밀번호가 올바르지 않습니다.'
+    default:
+      return '처리 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+  }
+}
+
+function onSignedIn() {
+  loginBtn.textContent = '로그아웃'
+  statusText.textContent = '✅ NutriScan에 로그인했습니다.'
+  showRecords(true)
+  closeLoginModal()
+}
 
 // ================================
 // 6. 로그인 모달 열기 / 로그아웃
@@ -693,13 +813,13 @@ loginBtn.addEventListener('click', async () => {
       showRecords(false)
 
       loginBtn.textContent = '로그인'
-      loginPassword.value = ''
+      clearAuthSecrets()
 
       statusText.textContent = '로그아웃되었습니다.'
       return
     }
 
-    loginMessage.textContent = ''
+    showAuthView('login')
     loginModal.hidden = false
 
   } catch (error) {
@@ -710,22 +830,27 @@ loginBtn.addEventListener('click', async () => {
   }
 })
 
-// 로그인 창 닫기
-document.querySelector('#closeLogin').addEventListener('click', () => {
-  loginModal.hidden = true
-  loginPassword.value = ''
-})
+document.querySelector('#closeLogin').addEventListener('click', closeLoginModal)
 
 // 배경 클릭 시 닫기
 loginModal.addEventListener('click', (event) => {
   if (event.target === loginModal) {
-    loginModal.hidden = true
-    loginPassword.value = ''
+    closeLoginModal()
   }
 })
 
+document.querySelector('#toSignup').addEventListener('click', () => {
+  signupEmail.value = loginEmail.value.trim()
+  showAuthView('signup')
+})
+
+document.querySelector('#toLogin').addEventListener('click', () => {
+  loginEmail.value = signupEmail.value.trim()
+  showAuthView('login')
+})
+
 // ================================
-// 7. 실제 Cognito 로그인
+// 7. 실제 Cognito 로그인 / 회원가입
 // ================================
 
 loginForm.addEventListener('submit', async (event) => {
@@ -741,6 +866,14 @@ loginForm.addEventListener('submit', async (event) => {
     const result = await login(email, password)
 
     if (!result.isSignedIn) {
+      // 가입만 하고 이메일 인증을 안 끝낸 계정
+      if (result.nextStep?.signInStep === 'CONFIRM_SIGN_UP') {
+        await resendCode(email).catch(() => {})
+        goToConfirm(email, password)
+        loginMessage.textContent = '이메일 인증이 아직 안 끝났습니다. 새 코드를 보냈습니다.'
+        return
+      }
+
       loginMessage.textContent =
         `추가 인증이 필요합니다: ${
           result.nextStep?.signInStep ?? '확인 필요'
@@ -749,24 +882,121 @@ loginForm.addEventListener('submit', async (event) => {
       return
     }
 
-    loginBtn.textContent = '로그아웃'
-
-    statusText.textContent =
-      '✅ NutriScan에 로그인했습니다.'
-
-    showRecords(true)
-
-    loginPassword.value = ''
-    loginModal.hidden = true
+    onSignedIn()
 
   } catch (error) {
     console.error('Cognito login failed:', error.name)
 
-    loginMessage.textContent =
-      '로그인에 실패했습니다. 이메일과 비밀번호를 확인해 주세요.'
+    if (error.name === 'UserNotConfirmedException') {
+      await resendCode(email).catch(() => {})
+      goToConfirm(email, password)
+      loginMessage.textContent = '이메일 인증이 아직 안 끝났습니다. 새 코드를 보냈습니다.'
+      return
+    }
+
+    loginMessage.textContent = authErrorMessage(error)
 
   } finally {
     loginSubmit.disabled = false
+  }
+})
+
+signupForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+
+  const email = signupEmail.value.trim()
+  const password = signupPassword.value
+
+  const problem = passwordProblem(password)
+  if (problem) {
+    loginMessage.textContent = problem
+    return
+  }
+
+  if (password !== signupPassword2.value) {
+    loginMessage.textContent = '비밀번호 확인이 일치하지 않습니다.'
+    return
+  }
+
+  loginMessage.textContent = '가입 요청 중...'
+  signupSubmit.disabled = true
+
+  try {
+    const result = await register(email, password)
+
+    if (result.isSignUpComplete) {
+      // 이메일 인증이 필요 없는 설정이면 바로 로그인
+      const signedIn = await login(email, password)
+      if (signedIn.isSignedIn) {
+        onSignedIn()
+        return
+      }
+    }
+
+    goToConfirm(email, password)
+    loginMessage.textContent = '인증 코드를 이메일로 보냈습니다. 스팸함도 확인해 주세요.'
+
+  } catch (error) {
+    console.error('Cognito sign-up failed:', error.name)
+    loginMessage.textContent = authErrorMessage(error)
+
+  } finally {
+    signupSubmit.disabled = false
+  }
+})
+
+confirmForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+
+  const code = confirmCode.value.trim()
+
+  loginMessage.textContent = '인증 확인 중...'
+  confirmSubmit.disabled = true
+
+  try {
+    await confirmRegistration(pendingEmail, code)
+
+    if (!pendingPassword) {
+      loginEmail.value = pendingEmail
+      showAuthView('login')
+      loginMessage.textContent = '인증이 끝났습니다. 로그인해 주세요.'
+      return
+    }
+
+    const result = await login(pendingEmail, pendingPassword)
+
+    if (result.isSignedIn) {
+      onSignedIn()
+      statusText.textContent = '✅ 가입을 마치고 로그인했습니다.'
+    } else {
+      loginEmail.value = pendingEmail
+      showAuthView('login')
+      loginMessage.textContent = '인증이 끝났습니다. 로그인해 주세요.'
+    }
+
+  } catch (error) {
+    console.error('Cognito confirm failed:', error.name)
+    loginMessage.textContent = authErrorMessage(error)
+
+  } finally {
+    confirmSubmit.disabled = false
+  }
+})
+
+resendCodeBtn.addEventListener('click', async () => {
+  if (!pendingEmail) return
+
+  resendCodeBtn.disabled = true
+
+  try {
+    await resendCode(pendingEmail)
+    loginMessage.textContent = '인증 코드를 다시 보냈습니다.'
+  } catch (error) {
+    console.error('Cognito resend failed:', error.name)
+    loginMessage.textContent = authErrorMessage(error)
+  } finally {
+    // 연타 방지
+    setTimeout(() => { resendCodeBtn.disabled = false }, 30000)
   }
 })
 
