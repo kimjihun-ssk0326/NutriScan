@@ -1,7 +1,7 @@
 import { login, logout, getUser, getIdToken, register, confirmRegistration, resendCode } from './auth.js'
 import './style.css'
 import { FOOD_NAMES } from './food-names.js'
-import { prepareImage, formatBytes, ImagePrepError, SERVER_LIMIT_BYTES } from './image-prep.js'
+import { prepareImage, ImagePrepError } from './image-prep.js'
 import { initRecords } from './records.js'
 import logoUrl from './assets/nutriscan-icon.svg'
 
@@ -38,7 +38,6 @@ document.querySelector('#app').innerHTML = `
       <section class="card upload-card">
         <div class="card-head">
           <h2>사진으로 분석</h2>
-          <span class="card-note">JPG·PNG, 30MB까지</span>
         </div>
 
         <div class="upload-area" id="uploadArea">
@@ -226,13 +225,7 @@ async function handlePickedFile(input) {
 
   analyzeBtn.disabled = false
 
-  if (!prepared.resized) {
-    statusText.textContent = ''
-  } else if (prepared.originalBytes > SERVER_LIMIT_BYTES) {
-    statusText.textContent = `${formatBytes(prepared.originalBytes)} → ${formatBytes(prepared.file.size)}로 줄여서 올려요.`
-  } else {
-    statusText.textContent = 'JPG로 바꿔서 올려요.'
-  }
+  statusText.textContent = ''
 }
 
 // ================================
@@ -575,7 +568,7 @@ analyzeBtn.addEventListener('click', async () => {
       if (isMock) {
         statusText.textContent = '모의 영양정보 화면 테스트 완료'
       } else if (analyzeResult.record_saved) {
-        statusText.textContent = '기록에 저장했어요.'
+        statusText.textContent = ''
         recordsView.refresh()
       } else {
         statusText.textContent = '분석은 끝났지만 기록 저장에 실패했어요.'
@@ -767,7 +760,7 @@ function authErrorMessage(error) {
 
 function onSignedIn() {
   loginBtn.textContent = '로그아웃'
-  statusText.textContent = '로그인했어요.'
+  statusText.textContent = ''
   showRecords(true)
   closeLoginModal()
 }
@@ -944,7 +937,7 @@ confirmForm.addEventListener('submit', async (event) => {
 
     if (result.isSignedIn) {
       onSignedIn()
-      statusText.textContent = '가입을 마치고 로그인했어요.'
+      statusText.textContent = ''
     } else {
       loginEmail.value = pendingEmail
       showAuthView('login')
