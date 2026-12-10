@@ -86,7 +86,7 @@ foreach ($w in $Widgets) {
 Step '3' '한글 제목을 붙여 그림 하나로 합치기'
 Add-Type -AssemblyName System.Drawing
 $Gap = 24
-$CropTop = 40
+$CropTop = 28
 $Canvas = New-Object System.Drawing.Bitmap $Width, (($HeadH + $ChartH - $CropTop) * 2 + $Gap)
 $G = [System.Drawing.Graphics]::FromImage($Canvas)
 $G.Clear([System.Drawing.Color]::White)
