@@ -1,7 +1,9 @@
 // "내가 먹은 음식" 기록 화면
 //
-// GET /records 로 내 분석 기록을 최신순으로 불러오고,
+// GET /records 로 내 분석 기록을 불러와 사진 카드 3열 격자로 보여 주고,
+// 카드를 누르면 상세 화면(사진·칼로리·탄단지)을 띄운다.
 // DELETE /records/{record_id} 로 1건씩 지운다 (사진도 함께 삭제).
+// 사진은 서버가 붙여 주는 15분짜리 링크(image_url)로만 불러온다.
 // 기록은 서버(Analyze Lambda)가 실제 AI 결과마다 저장한다.
 // 외부 응답은 innerHTML이 아니라 textContent로만 넣는다.
 
@@ -38,13 +40,10 @@ function isToday(iso) {
     d.getDate() === now.getDate()
 }
 
-// 오늘 기록은 시각만, 이전 기록은 날짜만
-function formatTime(iso) {
+function formatDateTime(iso) {
   const d = new Date(iso)
   const pad = (n) => String(n).padStart(2, '0')
-  return isToday(iso)
-    ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
-    : `${d.getMonth() + 1}/${d.getDate()}`
+  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
@@ -59,24 +58,37 @@ const MACROS = [
 export function initRecords(container, { apiUrl, getIdToken, summaryContainer }) {
   container.innerHTML = `
     <div class="card-head">
-      <h2>기록</h2>
-      <button class="text-btn records-refresh" type="button">새로고침</button>
+      <h2>기록 <span class="records-count"></span></h2>
+      <button class="text-btn records-sort" type="button" hidden>최근순</button>
     </div>
-    <ul class="records-list"></ul>
-    <p class="records-empty" hidden>아직 기록이 없어요. 사진을 분석하면 자동으로 저장돼요.</p>
+    <ul class="food-grid"></ul>
+    <p class="records-empty" hidden>아직 기록이 없어요. 사진을 분석하면 여기에 모여요.</p>
     <button class="secondary-btn records-more" type="button" hidden>더 보기</button>
     <p class="records-status" role="status"></p>
   `
 
   const summaryBox = summaryContainer ?? container.appendChild(el('div'))
-  const list = container.querySelector('.records-list')
+  const grid = container.querySelector('.food-grid')
+  const countLabel = container.querySelector('.records-count')
+  const sortBtn = container.querySelector('.records-sort')
   const empty = container.querySelector('.records-empty')
   const moreBtn = container.querySelector('.records-more')
   const status = container.querySelector('.records-status')
 
+  // 카드를 누르면 뜨는 상세 화면
+  const modal = el('div', 'food-modal')
+  modal.hidden = true
+  const sheet = el('div', 'food-sheet')
+  sheet.setAttribute('role', 'dialog')
+  sheet.setAttribute('aria-modal', 'true')
+  modal.append(sheet)
+  document.body.append(modal)
+
   let records = []
   let nextCursor = null
   let loading = false
+  let sortByKcal = false
+  let lastTile = null
 
   async function request(path, options = {}) {
     const token = await getIdToken()
@@ -135,48 +147,146 @@ export function initRecords(container, { apiUrl, getIdToken, summaryContainer })
     summaryBox.append(head, kcal, count, bar, legend)
   }
 
-  function renderItem(record) {
-    const li = el('li', 'record-item')
-    const ok = record.status === 'success'
-    if (!ok) li.classList.add('rejected')
+  function nameOf(record) {
+    if (record.status === 'success') {
+      return record.name_ko || FOOD_NAMES[record.food_id] || record.food_id
+    }
+    return REJECT_LABELS[record.status] || record.status
+  }
 
-    let name
-    if (ok) {
-      name = record.name_ko || FOOD_NAMES[record.food_id] || record.food_id
+  function candidateOf(record) {
+    if (record.status !== 'low_confidence') return null
+    const c = (record.top_k || []).find((k) => FOOD_NAMES[k.food_id])
+    return c ? FOOD_NAMES[c.food_id] : null
+  }
+
+  // 사진 원형. 링크가 없거나 만료되면 이름 첫 글자로 대신한다.
+  function photo(record, className) {
+    const box = el('div', className)
+    const ok = record.status === 'success'
+    const fallback = () => box.replaceChildren(el('span', ok ? 'photo-fallback' : 'photo-fallback muted', ok ? nameOf(record).slice(0, 1) : '?'))
+
+    if (record.image_url) {
+      const img = el('img')
+      img.alt = ''
+      img.loading = 'lazy'
+      img.decoding = 'async'
+      img.referrerPolicy = 'no-referrer'
+      img.addEventListener('error', fallback, { once: true })
+      img.src = record.image_url
+      box.append(img)
     } else {
-      name = REJECT_LABELS[record.status] || record.status
-      const candidate = (record.top_k || []).find((c) => FOOD_NAMES[c.food_id])
-      if (record.status === 'low_confidence' && candidate) {
-        name += ` · 후보 ${FOOD_NAMES[candidate.food_id]}`
-      }
+      fallback()
+    }
+    return box
+  }
+
+  function renderTile(record) {
+    const ok = record.status === 'success'
+    const li = el('li')
+    const tile = el('button', ok ? 'food-tile' : 'food-tile rejected')
+    tile.type = 'button'
+
+    const kcal = el('span', 'tile-kcal')
+    kcal.append(el('small', null, 'kcal'), document.createTextNode(ok ? ` ${servingOf(record).kcal ?? '–'}` : ' –'))
+
+    const bar = el('span', 'tile-bar')
+    const fill = el('i')
+    fill.style.width = `${Math.round((record.confidence ?? 0) * 100)}%`
+    bar.append(fill)
+
+    tile.append(kcal, photo(record, 'tile-photo'), el('span', 'tile-name', nameOf(record)), bar)
+    tile.setAttribute('aria-label', `${nameOf(record)}, ${ok ? `${servingOf(record).kcal} kcal` : '칼로리 없음'}, ${formatDateTime(record.created_at)}`)
+    tile.addEventListener('click', () => openDetail(record, tile))
+
+    li.append(tile)
+    return li
+  }
+
+  function openDetail(record, tile) {
+    lastTile = tile
+    const ok = record.status === 'success'
+    const serving = servingOf(record)
+
+    const close = el('button', 'close-sheet', '✕')
+    close.type = 'button'
+    close.setAttribute('aria-label', '닫기')
+    close.addEventListener('click', closeDetail)
+
+    const head = el('div', 'detail-head')
+    const titleBox = el('div')
+    const title = el('h3', null, nameOf(record))
+    title.id = 'foodDetailTitle'
+    titleBox.append(title, el('p', 'detail-time', formatDateTime(record.created_at)))
+    head.append(titleBox)
+    if (ok) {
+      const kcal = el('p', 'facts-kcal', `${serving.kcal}`)
+      kcal.append(el('span', null, 'kcal'))
+      head.append(kcal)
     }
 
-    const time = el('span', 'record-time', formatTime(record.created_at))
+    const parts = [photo(record, 'detail-photo'), head]
 
-    const body = el('div', 'record-body')
-    body.append(el('span', 'record-name', name))
-    const serving = record.nutrition?.serving
-    const metaParts = []
-    if (ok && serving) metaParts.push(serving.label)
-    metaParts.push(`신뢰도 ${(record.confidence * 100).toFixed(0)}%`)
-    body.append(el('span', 'record-meta', metaParts.join(' · ')))
+    if (ok) {
+      const rows = el('ul', 'facts-rows')
+      const energy = MACROS.reduce((acc, m) => acc + (serving[m.key] ?? 0) * m.factor, 0)
+      MACROS.forEach((m) => {
+        const row = el('li', `facts-row ${m.cls}`)
+        const barBox = el('span', 'facts-bar')
+        const fill = el('i')
+        fill.style.width = energy ? `${((serving[m.key] ?? 0) * m.factor / energy) * 100}%` : '0'
+        barBox.append(fill)
+        row.append(el('span', null, m.label), barBox, el('span', 'facts-value', `${round1(serving[m.key] ?? 0)} g`))
+        rows.append(row)
+      })
+      parts.push(rows)
+    }
 
-    const kcal = el('span', 'record-kcal', ok ? `${servingOf(record).kcal}` : '–')
-    if (ok) kcal.append(el('small', null, ' kcal'))
+    const meta = []
+    if (ok && record.nutrition?.serving?.label) meta.push(`${record.nutrition.serving.label} 기준`)
+    meta.push(`AI 신뢰도 ${((record.confidence ?? 0) * 100).toFixed(0)}%`)
+    if (!ok && candidateOf(record)) meta.push(`후보 ${candidateOf(record)}`)
+    parts.push(el('p', 'detail-meta', meta.join(' · ')))
 
-    const del = el('button', 'record-delete', '삭제')
+    const del = el('button', 'detail-delete', '기록 삭제')
     del.type = 'button'
-    del.setAttribute('aria-label', `${name} 기록 삭제`)
     del.addEventListener('click', () => remove(record, del))
+    parts.push(del)
 
-    li.append(time, body, kcal, del)
-    li.title = `모델 ${record.model_version}`
-    return li
+    sheet.setAttribute('aria-labelledby', 'foodDetailTitle')
+    sheet.replaceChildren(close, ...parts)
+    modal.hidden = false
+    document.body.classList.add('sheet-open')
+    close.focus({ preventScroll: true })
+  }
+
+  function closeDetail() {
+    if (modal.hidden) return
+    modal.hidden = true
+    sheet.replaceChildren()
+    document.body.classList.remove('sheet-open')
+    if (lastTile?.isConnected) lastTile.focus({ preventScroll: true })
+  }
+
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) closeDetail()
+  })
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeDetail()
+  })
+
+  function sorted() {
+    if (!sortByKcal) return records
+    const kcal = (r) => (r.status === 'success' ? servingOf(r).kcal ?? 0 : -1)
+    return [...records].sort((a, b) => kcal(b) - kcal(a))
   }
 
   function render() {
     renderSummary()
-    list.replaceChildren(...records.map(renderItem))
+    grid.replaceChildren(...sorted().map(renderTile))
+    countLabel.textContent = records.length ? `${records.length}` : ''
+    sortBtn.hidden = records.length < 2
+    sortBtn.textContent = sortByKcal ? '칼로리순' : '최근순'
     empty.hidden = records.length > 0
     moreBtn.hidden = !nextCursor
   }
@@ -195,7 +305,6 @@ export function initRecords(container, { apiUrl, getIdToken, summaryContainer })
       records = append ? records.concat(body.records) : body.records
       nextCursor = body.next_cursor
       render()
-      status.textContent = ''
     } catch (error) {
       status.textContent = error.message
     } finally {
@@ -211,23 +320,29 @@ export function initRecords(container, { apiUrl, getIdToken, summaryContainer })
     try {
       await request(`/records/${encodeURIComponent(record.record_id)}`, { method: 'DELETE' })
       records = records.filter((r) => r.record_id !== record.record_id)
+      closeDetail()
       render()
-      status.textContent = '기록을 삭제했습니다.'
     } catch (error) {
       button.disabled = false
       status.textContent = error.message
     }
   }
 
-  container.querySelector('.records-refresh').addEventListener('click', () => load())
+  sortBtn.addEventListener('click', () => {
+    sortByKcal = !sortByKcal
+    render()
+  })
   moreBtn.addEventListener('click', () => load(true))
 
   return {
     refresh: () => load(),
     clear() {
+      closeDetail()
       records = []
       nextCursor = null
-      list.replaceChildren()
+      grid.replaceChildren()
+      countLabel.textContent = ''
+      sortBtn.hidden = true
       summaryBox.replaceChildren()
       status.textContent = ''
     }

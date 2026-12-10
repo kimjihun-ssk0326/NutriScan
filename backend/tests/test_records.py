@@ -87,6 +87,10 @@ class FakeS3:
     def delete_object(self, Bucket, Key):
         self.deleted.append(Key)
 
+    def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+        assert ClientMethod == "get_object" and Params["Bucket"] == "test-bucket"
+        return f"https://test-bucket.s3.ap-northeast-2.amazonaws.com/{Params['Key']}?X-Amz-Expires={ExpiresIn}"
+
 
 def ev(route, sub=ME, query=None, record_id=None):
     e = {"routeKey": route, "requestContext": {"authorizer": {"jwt": {"claims": {"sub": sub}}}}}
@@ -128,6 +132,27 @@ class RecordsTest(unittest.TestCase):
         self.assertNotIn("user_id", first_success)
         self.assertNotIn("s3_key", first_success)
         self.assertIsNone(body["next_cursor"])
+
+    def test_image_url_only_for_my_photo_path(self):
+        _, body = self.call(ev("GET /records"))
+        url = body["records"][1]["image_url"]
+        self.assertIn(f"/uploads/{ME}/", url)
+        self.assertIn("X-Amz-Expires=900", url)
+
+        # 경로가 내 폴더가 아니면 링크를 만들지 않는다.
+        self.table.items[(ME, self.mine[0]["record_id"])]["s3_key"] = f"uploads/{OTHER}/9.jpg"
+        _, body = self.call(ev("GET /records"))
+        by_id = {r["record_id"]: r for r in body["records"]}
+        self.assertNotIn("image_url", by_id[self.mine[0]["record_id"]])
+        self.assertNotIn("s3_key", by_id[self.mine[0]["record_id"]])
+
+    def test_real_presigned_url_is_regional(self):
+        import boto3
+        from botocore.config import Config
+        real = boto3.client("s3", region_name="ap-northeast-2", aws_access_key_id="x", aws_secret_access_key="y",
+                            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
+        link = real.generate_presigned_url("get_object", Params={"Bucket": "nutriscan-uploads-test", "Key": f"uploads/{ME}/1.jpg"}, ExpiresIn=900)
+        self.assertTrue(link.startswith("https://nutriscan-uploads-test.s3.ap-northeast-2.amazonaws.com/uploads/"), link)
 
     def test_only_my_records(self):
         _, body = self.call(ev("GET /records"))

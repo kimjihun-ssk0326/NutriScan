@@ -115,6 +115,7 @@ if (-not $TestOnly) {
     Note '  웹 링크·운영: Add WebBucket, WebBucketPolicy, WebOriginAccessControl, WebSecurityHeaders,'
     Note '               WebDistribution, OpsDashboard, AnalyzeErrorAlarm, AnalyzeLatencyAlarm, LambdaErrorAlarm'
     Note '               (-AlarmEmail을 주면 AlarmTopic도 Add)'
+    Note '  기록 사진: Modify RecordsFunction, RecordsFunctionRole, WebSecurityHeaders'
     $DeployArgs = @('deploy', '--stack-name', $StackName, '--region', $Region,
         '--capabilities', 'CAPABILITY_IAM', 'CAPABILITY_NAMED_IAM',
         '--confirm-changeset', '--no-fail-on-empty-changeset',

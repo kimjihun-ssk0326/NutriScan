@@ -294,6 +294,13 @@ Resources:
                 - s3:DeleteObject
               Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
 
+            # 기록 목록에 15분짜리 사진 보기 링크를 붙인다 (코드에서 본인 경로만)
+            - Sid: ViewRecordImage
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${UploadBucketName}/uploads/*'
+
       Events:
         ListRecords:
           Type: HttpApi
@@ -496,7 +503,8 @@ Resources:
               default-src 'self';
               script-src 'self';
               style-src 'self' 'unsafe-inline';
-              img-src 'self' blob: data:;
+              img-src 'self' blob: data:
+              https://${UploadBucketName}.s3.${AWS::Region}.amazonaws.com;
               connect-src 'self'
               https://*.execute-api.${AWS::Region}.amazonaws.com
               https://cognito-idp.${AWS::Region}.amazonaws.com

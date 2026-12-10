@@ -7,12 +7,14 @@ from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 # =========================================================
 # NutriScan Records Lambda ("내가 먹은 음식")
 #
 # GET    /records                 내 기록 최신순 조회 (?limit=1~50, ?cursor=)
+#                                  각 기록에 15분짜리 사진 보기 링크(image_url)를 붙인다.
 # DELETE /records/{record_id}     내 기록 1건 삭제 (+ 업로드한 사진 삭제)
 #
 # 사용자 구분은 Cognito JWT의 sub만 쓴다. 요청 본문·쿼리로 받은
@@ -28,11 +30,17 @@ UPLOAD_BUCKET = os.environ.get("UPLOAD_BUCKET", "")
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(TABLE_NAME) if TABLE_NAME else None
-s3 = boto3.client("s3")
+# 사진 링크가 서울 리전 주소(bucket.s3.ap-northeast-2.amazonaws.com)로 만들어지도록 리전과 SigV4를 지정
+s3 = boto3.client(
+    "s3",
+    region_name=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION"),
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 
 RECORD_ID_RE = re.compile(r"^\d{13}-[0-9a-f]{8}$")
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
+IMAGE_URL_SECONDS = 900
 
 # 응답에서 빼는 내부 값 (사용자 sub, S3 경로)
 PRIVATE_FIELDS = ("user_id", "s3_key")
@@ -60,8 +68,28 @@ def error_response(status, error_type, message):
     return response(status, {"error": {"type": error_type, "message": message}})
 
 
-def public_record(item):
-    return to_json_value({k: v for k, v in item.items() if k not in PRIVATE_FIELDS})
+def image_url(user_id, s3_key):
+    # 본인 경로(uploads/<sub>/)의 사진만 링크를 만든다. 실패해도 기록 목록은 보여 준다.
+    if not UPLOAD_BUCKET or not isinstance(s3_key, str) or not s3_key.startswith(f"uploads/{user_id}/"):
+        return None
+    try:
+        return s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": UPLOAD_BUCKET, "Key": s3_key},
+            ExpiresIn=IMAGE_URL_SECONDS,
+        )
+    except (ClientError, BotoCoreError):
+        logger.exception("Image URL failed")
+        return None
+
+
+def public_record(item, user_id=None):
+    record = to_json_value({k: v for k, v in item.items() if k not in PRIVATE_FIELDS})
+    if user_id is not None:
+        url = image_url(user_id, item.get("s3_key"))
+        if url:
+            record["image_url"] = url
+    return record
 
 
 # 다음 페이지 위치는 record_id만 담는다. user_id는 항상 JWT에서 다시 넣는다.
@@ -104,7 +132,7 @@ def list_records(user_id, params):
     last_key = result.get("LastEvaluatedKey")
 
     return response(200, {
-        "records": [public_record(item) for item in result.get("Items", [])],
+        "records": [public_record(item, user_id) for item in result.get("Items", [])],
         "next_cursor": encode_cursor(last_key) if last_key else None,
     })
 
