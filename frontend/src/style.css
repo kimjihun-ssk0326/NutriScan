@@ -103,22 +103,26 @@ h1 span {
 }
 
 .upload-area {
-  padding: 45px 20px;
+  padding: 22px 18px;
   border: 2px dashed #a8d6b9;
   border-radius: 18px;
   background: #f8fcf9;
 }
 
 .upload-icon {
-  font-size: 48px;
+  font-size: 34px;
+  line-height: 1;
 }
 
 .upload-area h2 {
-  font-size: 21px;
+  font-size: 19px;
+  margin: 8px 0 4px;
 }
 
 .upload-area p {
   color: #88948c;
+  font-size: 13px;
+  margin: 0;
 }
 
 .select-btn,
@@ -154,8 +158,8 @@ h1 span {
 
 .analyze-btn {
   width: 100%;
-  margin-top: 22px;
-  padding: 17px;
+  margin-top: 16px;
+  padding: 15px;
   font-size: 16px;
 }
 
@@ -217,7 +221,19 @@ h1 span {
   }
 
   .upload-area {
-    padding: 35px 12px;
+    padding: 16px 12px;
+  }
+
+  .upload-icon {
+    font-size: 28px;
+  }
+
+  .upload-area h2 {
+    font-size: 17px;
+  }
+
+  .preview-area img {
+    max-height: 240px;
   }
 
   .features {
@@ -451,12 +467,20 @@ h1 span {
   font-size: 12px;
 }
 
-/* 카메라 / 앨범 버튼 */
+/* 카메라 / 앨범 버튼: 한 줄에 나란히 */
 .pick-buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
+  margin-top: 14px;
+}
+
+.pick-buttons .select-btn {
+  flex: 1 1 130px;
+  max-width: 210px;
+  margin-top: 0;
+  padding: 12px 14px;
 }
 
 .select-btn.secondary {

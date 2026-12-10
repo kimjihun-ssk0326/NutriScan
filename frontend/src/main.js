@@ -28,7 +28,7 @@ document.querySelector('#app').innerHTML = `
       <h1>
         사진 한 장으로<br>
         <span>음식 영양정보 확인</span>
-      </div>
+      </h1>
 
       <p class="subtitle">
         음식 사진을 업로드하면 AI가 음식 종류를 분석하고<br>
