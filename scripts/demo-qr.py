@@ -34,11 +34,22 @@ qr.add_data(url)
 qr.make(fit=True)
 image = qr.make_image(fill_color='#0B3D26', back_color='white')
 
-desktop = os.path.join(os.path.expanduser('~'), 'Desktop')
-onedrive_desktop = os.path.join(os.path.expanduser('~'), 'OneDrive', 'Desktop')
-folder = desktop if os.path.isdir(desktop) else onedrive_desktop
-out = os.path.join(folder, 'nutriscan-demo-qr.png')
+def desktop_folder():
+    # 바탕화면 위치는 OneDrive·한글 이름(바탕 화면) 등으로 PC마다 달라서 Windows에 직접 묻는다
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf) == 0 and os.path.isdir(buf.value):
+            return buf.value
+    except Exception:
+        pass
+    return os.path.expanduser('~')
+
+
+out = os.path.join(desktop_folder(), 'nutriscan-demo-qr.png')
 image.save(out)
+if hasattr(os, 'startfile'):
+    os.startfile(out)
 
 print('저장했습니다:', out)
 print('휴대폰 카메라로 찍어서 로그인된 화면이 나오는지 먼저 확인하세요.')
