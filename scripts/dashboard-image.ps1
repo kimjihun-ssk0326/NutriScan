@@ -86,7 +86,8 @@ foreach ($w in $Widgets) {
 Step '3' '한글 제목을 붙여 그림 하나로 합치기'
 Add-Type -AssemblyName System.Drawing
 $Gap = 24
-$Canvas = New-Object System.Drawing.Bitmap $Width, (($HeadH + $ChartH) * 2 + $Gap)
+$CropTop = 40
+$Canvas = New-Object System.Drawing.Bitmap $Width, (($HeadH + $ChartH - $CropTop) * 2 + $Gap)
 $G = [System.Drawing.Graphics]::FromImage($Canvas)
 $G.Clear([System.Drawing.Color]::White)
 $G.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
@@ -104,10 +105,13 @@ foreach ($w in $Widgets) {
         $G.DrawString($item[0], $LegendFont, $Ink, ($x + 18), ($y + 40))
         $x += 18 + $G.MeasureString($item[0], $LegendFont).Width + 22
     }
+    # 위쪽의 영어 자동 제목(예: LatencyMs) 줄은 잘라 내고 그래프만 붙인다
     $Img = [System.Drawing.Image]::FromFile($w.Png)
-    $G.DrawImage($Img, 0, ($y + $HeadH), $Width, $ChartH)
+    $Src = New-Object System.Drawing.Rectangle 0, $CropTop, $Width, ($ChartH - $CropTop)
+    $Dst = New-Object System.Drawing.Rectangle 0, ($y + $HeadH), $Width, ($ChartH - $CropTop)
+    $G.DrawImage($Img, $Dst, $Src, [System.Drawing.GraphicsUnit]::Pixel)
     $Img.Dispose()
-    $y += $HeadH + $ChartH + $Gap
+    $y += $HeadH + $ChartH - $CropTop + $Gap
 }
 $TitleFont.Dispose(); $LegendFont.Dispose(); $Ink.Dispose()
 $G.Dispose()
