@@ -955,7 +955,53 @@ resendCodeBtn.addEventListener('click', async () => {
 // 8. 새로고침 시 로그인 상태 복원
 // ================================
 
+// 발표용 QR: 주소 끝의 #demo=<비밀번호>로 공용 체험 계정에 바로 로그인한다.
+// # 뒤는 서버로 전송되지 않고(로그에 안 남음), 읽자마자 주소창에서 지운다.
+// 비밀번호는 코드에 없고 QR에만 있으며, 발표 후 계정을 막으면 QR도 더는 안 된다.
+const DEMO_EMAIL = 'demo@example.com'
+
+async function demoLoginFromLink() {
+  const match = window.location.hash.match(/^#demo=(.+)$/)
+  if (!match) return false
+
+  history.replaceState(null, '', window.location.pathname + window.location.search)
+
+  let password
+  try {
+    password = decodeURIComponent(match[1])
+  } catch {
+    return false
+  }
+
+  try {
+    const user = await getUser()
+    if (user?.signInDetails?.loginId === DEMO_EMAIL) {
+      onSignedIn()
+      return true
+    }
+    if (user) {
+      await logout()
+      clearAnalysisResult()
+    }
+
+    const result = await login(DEMO_EMAIL, password)
+    if (result.isSignedIn) {
+      onSignedIn()
+      return true
+    }
+  } catch (error) {
+    console.error('Demo login failed:', error.name)
+  }
+
+  loginBtn.textContent = '로그인'
+  showRecords(false)
+  statusText.textContent = '체험 계정으로 로그인하지 못했어요. 체험 기간이 끝났을 수 있어요.'
+  return true
+}
+
 async function initializeAuth() {
+  if (await demoLoginFromLink()) return
+
   const user = await getUser()
 
   if (user) {
