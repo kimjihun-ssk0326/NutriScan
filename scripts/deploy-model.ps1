@@ -18,6 +18,7 @@ param(
     [string]$AnalyzeFunction = 'NutriScan-Analyze',
     [string]$RecordsTable = 'NutriScan-AnalysisRecords',
     [ValidateSet('serverless', 'realtime')][string]$EndpointType = 'serverless',
+    [string]$AlarmEmail = '',
     [switch]$TestOnly
 )
 
@@ -111,11 +112,15 @@ if (-not $TestOnly) {
     Note '  처음 배포: Add SageMakerExecutionRole, FoodClassifierModel, FoodClassifierEndpointConfig, ModelEndpoint'
     Note '  기록 기능: Add RecordsTable, RecordsFunction(+Role, 이벤트 2개)'
     Note '  Modify    AnalyzeFunction, AnalyzeFunctionRole, NutriScanHttpApi (주소는 그대로)'
+    Note '  웹 링크·운영: Add WebBucket, WebBucketPolicy, WebOriginAccessControl, WebSecurityHeaders,'
+    Note '               WebDistribution, OpsDashboard, AnalyzeErrorAlarm, AnalyzeLatencyAlarm, LambdaErrorAlarm'
+    Note '               (-AlarmEmail을 주면 AlarmTopic도 Add)'
     $DeployArgs = @('deploy', '--stack-name', $StackName, '--region', $Region,
         '--capabilities', 'CAPABILITY_IAM', 'CAPABILITY_NAMED_IAM',
         '--confirm-changeset', '--no-fail-on-empty-changeset',
         '--parameter-overrides', "ModelDataUrl=$S3Uri", "ModelVersion=$Version",
         "ModelThreshold=$Threshold", "EndpointType=$EndpointType", "EndpointName=$EndpointName")
+    if ($AlarmEmail) { $DeployArgs += "AlarmEmail=$AlarmEmail" }
     $HasBucketConfig = $false
     foreach ($Cfg in @('samconfig.toml', 'infra\samconfig.toml')) {
         if ((Test-Path $Cfg) -and (Select-String -Path $Cfg -Pattern 's3_bucket|resolve_s3' -Quiet)) { $HasBucketConfig = $true }
