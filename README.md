@@ -184,10 +184,11 @@ NutriScan/
 | 비음식 거부율 \* | — | ≥ 90% | **100%** | ✅ |
 | 정상 음식 오거부율 \* | — | ≤ 10% | **2.9%** | ✅ |
 | 추론 지연 p95 (CPU 1스레드) | — | ≤ 300ms | **51.6ms** | ✅ |
-| 분석 API 응답 시간 | p95 ≤ 5초 | — | 오래 쉰 뒤 첫 요청 5~11초 (SageMaker Serverless 콜드 스타트), 연속 요청 p95는 CloudWatch 대시보드 `NutriScan` | ⚠️ 첫 요청 미달 |
+| 분석 API 응답 시간 \*\* | p95 ≤ 5초 | — | **p50 0.53초 · p95 10.2초** | ❌ 미달 |
 
 - 시험셋: AI Hub 3,094장 (학습·검증에 쓰지 않음, 1회 평가)
 - \* 직접 촬영 평가셋 206장 (휴대폰으로 찍은 사진)
+- \*\* 실제 배포 서비스의 분석 요청 19건 (2026-11-29 ~ 12-13, CloudWatch Logs Insights, Analyze Lambda의 `LatencyMs`). 요청이 적어 p95가 가장 느린 1건과 같습니다. 보통 요청은 0.5초 안팎이고, 느린 요청은 오래 쉰 뒤 첫 요청의 SageMaker Serverless 콜드 스타트(5~11초) 구간입니다. 개선: 실시간 엔드포인트 전환 또는 사용 시간대에 미리 깨우기.
 - 한계: 메뉴 밖 한식 223장을 더한 시험셋에서는 Top-1 89.4%, 메뉴 밖 한식 거부율 71.3%입니다.
 
 자세한 결과: [`docs/ai-final-evaluation.md`](docs/ai-final-evaluation.md) · 목표 설정: [`docs/ai-quality-target.md`](docs/ai-quality-target.md) · 임계값: [`docs/ai-rejection-threshold.md`](docs/ai-rejection-threshold.md)
